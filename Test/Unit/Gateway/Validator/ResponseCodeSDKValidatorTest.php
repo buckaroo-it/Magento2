@@ -279,7 +279,7 @@ class ResponseCodeSDKValidatorTest extends TestCase
             ->method('create')
             ->with([
                 'isValid' => false,
-                'failsDescription' => ['Invalid Buckaroo status code received: %1.'],
+                'failsDescription' => ['Invalid Buckaroo status code received: 999.'],
                 'errorCodes' => [999],
             ])
             ->willReturn($result);
@@ -289,6 +289,70 @@ class ResponseCodeSDKValidatorTest extends TestCase
         $this->assertSame($result, $validator->validate([
             'response' => ['object' => $this->createResponse(['Status' => ['Code' => ['Code' => 999]]])],
         ]));
+    }
+
+    /**
+     * A response without a status code must fail the payment with the gateway error, not throw a TypeError.
+     */
+    public function testMissingStatusFailsWithGatewayErrorAndIsLogged(): void
+    {
+        $transaction = $this->createMock(TransactionResponse::class);
+        $transaction->method('getStatusCode')->willReturn(null);
+        $transaction->method('isCanceled')->willReturn(false);
+        $transaction->method('getSomeError')->willReturn('Invalid amount');
+
+        $resultFactory = $this->createMock(ResultInterfaceFactory::class);
+        $result = $this->createMock(ResultInterface::class);
+        $resultFactory->expects($this->once())
+            ->method('create')
+            ->with([
+                'isValid' => false,
+                'failsDescription' => ['Invalid amount'],
+                'errorCodes' => [],
+            ])
+            ->willReturn($result);
+
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('critical')
+            ->with($this->stringContains('has no status code'));
+
+        $validator = new ResponseCodeSDKValidator(
+            $this->createMock(\Buckaroo\Magento2\Helper\Data::class),
+            $this->createRequestMock(null),
+            $resultFactory,
+            $logger
+        );
+
+        $this->assertSame($result, $validator->validate([
+            'response' => ['object' => $transaction],
+            'payment' => $this->createPaymentMock(),
+        ]));
+    }
+
+    /**
+     * Without status code or usable error, the description is left empty so the standard decline message is shown.
+     */
+    public function testMissingStatusWithoutErrorHasEmptyDescription(): void
+    {
+        $resultFactory = $this->createMock(ResultInterfaceFactory::class);
+        $result = $this->createMock(ResultInterface::class);
+        $resultFactory->expects($this->once())
+            ->method('create')
+            ->with([
+                'isValid' => false,
+                'failsDescription' => [''],
+                'errorCodes' => [],
+            ])
+            ->willReturn($result);
+
+        $validator = $this->createValidator($resultFactory);
+
+        $this->assertSame($result, $validator->validate([
+            'response' => ['object' => $this->createResponse([])],
+            'payment' => $this->createPaymentMock(),
+        ]));
+        $this->assertNull($validator->getStatusCode());
     }
 
     #[DataProvider('countryCodeRejectionProvider')]
