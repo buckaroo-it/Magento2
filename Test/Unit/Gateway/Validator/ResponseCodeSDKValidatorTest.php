@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Buckaroo\Magento2\Test\Unit\Gateway\Validator;
 
 use Buckaroo\Magento2\Gateway\Validator\ResponseCodeSDKValidator;
+use Buckaroo\Magento2\Model\Method\BuckarooAdapter;
 use Buckaroo\Transaction\Response\TransactionResponse;
 use Magento\Framework\App\Request\Http;
 use Magento\Payment\Gateway\Data\PaymentDataObjectInterface;
@@ -18,6 +19,13 @@ use Psr\Log\LoggerInterface;
 
 class ResponseCodeSDKValidatorTest extends TestCase
 {
+    protected function tearDown(): void
+    {
+        // The validator switches this static flag off for Klarna; reset it so tests stay independent.
+        BuckarooAdapter::$requestOnVoid = true;
+        parent::tearDown();
+    }
+
     /**
      * The gateway description holds no reason, so it must be handed over empty for the
      * gateway command to replace with the standard decline message, and logged as critical.
@@ -292,15 +300,11 @@ class ResponseCodeSDKValidatorTest extends TestCase
     }
 
     /**
-     * A response without a status code must fail the payment with the gateway error, not throw a TypeError.
+     * A response without a status code must fail the payment with the trimmed gateway error, not throw a TypeError,
+     * and log what support needs to trace the response.
      */
     public function testMissingStatusFailsWithGatewayErrorAndIsLogged(): void
     {
-        $transaction = $this->createMock(TransactionResponse::class);
-        $transaction->method('getStatusCode')->willReturn(null);
-        $transaction->method('isCanceled')->willReturn(false);
-        $transaction->method('getSomeError')->willReturn('Invalid amount');
-
         $resultFactory = $this->createMock(ResultInterfaceFactory::class);
         $result = $this->createMock(ResultInterface::class);
         $resultFactory->expects($this->once())
@@ -315,7 +319,11 @@ class ResponseCodeSDKValidatorTest extends TestCase
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())
             ->method('critical')
-            ->with($this->stringContains('has no status code'));
+            ->with(
+                'Buckaroo gateway response has no status code. '
+                . 'sub_code: , error: "Invalid amount", transaction_key: 4E8BD922192746C3918BF4077CXXXXXX, '
+                . 'invoice: 000000102'
+            );
 
         $validator = new ResponseCodeSDKValidator(
             $this->createMock(\Buckaroo\Magento2\Helper\Data::class),
@@ -325,9 +333,70 @@ class ResponseCodeSDKValidatorTest extends TestCase
         );
 
         $this->assertSame($result, $validator->validate([
-            'response' => ['object' => $transaction],
+            'response' => ['object' => $this->createResponse([
+                'Key' => '4E8BD922192746C3918BF4077CXXXXXX',
+                'Invoice' => '000000102',
+                'RequestErrors' => ['ParameterErrors' => [[
+                    'Name' => 'Amount',
+                    'ErrorMessage' => '  Invalid amount  ',
+                ]]],
+            ])],
             'payment' => $this->createPaymentMock(),
         ]));
+    }
+
+    /**
+     * A Klarna payment that fails without a status code must not send a void request afterwards.
+     */
+    public function testMissingStatusDisablesKlarnaVoidRequest(): void
+    {
+        $resultFactory = $this->createMock(ResultInterfaceFactory::class);
+        $resultFactory->method('create')->willReturn($this->createMock(ResultInterface::class));
+
+        $validator = $this->createValidator($resultFactory);
+        $validator->validate([
+            'response' => ['object' => $this->createResponse([])],
+            'payment' => $this->createPaymentMock('buckaroo_magento2_klarnakp', BuckarooAdapter::class),
+        ]);
+
+        $this->assertFalse(BuckarooAdapter::$requestOnVoid);
+    }
+
+    /**
+     * A Klarna payment declined with a failure status must not send a void request afterwards.
+     */
+    public function testFailedStatusDisablesKlarnaVoidRequest(): void
+    {
+        $resultFactory = $this->createMock(ResultInterfaceFactory::class);
+        $resultFactory->method('create')->willReturn($this->createMock(ResultInterface::class));
+
+        $validator = $this->createValidator($resultFactory);
+        $validator->validate([
+            'response' => ['object' => $this->createResponse([
+                'Status' => ['Code' => ['Code' => 490]],
+                'Message' => 'Declined',
+            ])],
+            'payment' => $this->createPaymentMock('buckaroo_magento2_klarna', BuckarooAdapter::class),
+        ]);
+
+        $this->assertFalse(BuckarooAdapter::$requestOnVoid);
+    }
+
+    /**
+     * Other methods keep their void request.
+     */
+    public function testMissingStatusKeepsVoidRequestForOtherMethods(): void
+    {
+        $resultFactory = $this->createMock(ResultInterfaceFactory::class);
+        $resultFactory->method('create')->willReturn($this->createMock(ResultInterface::class));
+
+        $validator = $this->createValidator($resultFactory);
+        $validator->validate([
+            'response' => ['object' => $this->createResponse([])],
+            'payment' => $this->createPaymentMock('buckaroo_magento2_ideal', BuckarooAdapter::class),
+        ]);
+
+        $this->assertTrue(BuckarooAdapter::$requestOnVoid);
     }
 
     /**
@@ -495,12 +564,16 @@ class ResponseCodeSDKValidatorTest extends TestCase
     }
 
     /**
+     * @param string $methodCode
+     * @param string $methodClass
      * @return PaymentDataObjectInterface
      */
-    private function createPaymentMock(): PaymentDataObjectInterface
-    {
-        $paymentMethod = $this->createMock(MethodInterface::class);
-        $paymentMethod->method('getCode')->willReturn('buckaroo_magento2_billink');
+    private function createPaymentMock(
+        string $methodCode = 'buckaroo_magento2_billink',
+        string $methodClass = MethodInterface::class
+    ): PaymentDataObjectInterface {
+        $paymentMethod = $this->createMock($methodClass);
+        $paymentMethod->method('getCode')->willReturn($methodCode);
         $paymentModel = $this->createMock(OrderPayment::class);
         $paymentModel->method('getMethodInstance')->willReturn($paymentMethod);
         $payment = $this->createMock(PaymentDataObjectInterface::class);
