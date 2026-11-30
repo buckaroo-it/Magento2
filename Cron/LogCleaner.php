@@ -118,9 +118,11 @@ class LogCleaner
     private function proceedDb(int $retentionPeriod)
     {
         try {
+            // Plain column on the left and a constant expression on the right,
+            // so MySQL can use the BUCKAROO_MAGENTO2_LOG_TIME index for the range delete.
             $this->resourceConnection->getConnection()->delete(
                 $this->resource->getMainTable(),
-                ['time <= date_sub(now(), interval ? second)' => $retentionPeriod]
+                ['`time` <= NOW() - INTERVAL ? SECOND' => $retentionPeriod]
             );
         } catch (\Exception $e) {
             $this->logger->addError(sprintf(

@@ -45,6 +45,9 @@
         <index referenceId="BUCKAROO_MAGENTO2_LOG_ORDER_ID" indexType="btree">
             <column name="order_id"/>
         </index>
+        <index referenceId="BUCKAROO_MAGENTO2_LOG_TIME" indexType="btree">
+            <column name="time"/>
+        </index>
     </table>
 
     <table name="buckaroo_magento2_group_transaction" comment="Buckaroo Group Transaction">
