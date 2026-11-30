@@ -95,13 +95,52 @@ class ResponseCodeSDKValidator extends AbstractValidator
         $this->transaction = $response;
         $statusCode = $this->getStatusCode();
 
+        if ($statusCode === null) {
+            return $this->handleMissingStatusCode($validationSubject);
+        }
+
         if ($this->isSuccessStatusCode($statusCode)) {
             return $this->createResult(true, [__('Transaction Success')], [$statusCode]);
         } elseif ($this->isFailedStatusCode($statusCode)) {
             return $this->handleFailureStatusCode($validationSubject, $statusCode);
         }
 
-        return $this->createResult(false, [__("Invalid Buckaroo status code received: %1.")], [$statusCode]);
+        return $this->createResult(false, [__('Invalid Buckaroo status code received: %1.', $statusCode)], [$statusCode]);
+    }
+
+    /**
+     * Fail the payment when the gateway response carries no status code
+     *
+     * Buckaroo can answer without a Status block, e.g. when the request itself is rejected.
+     * Without a status the outcome cannot be judged, so the payment fails with the gateway's
+     * error when it gives one, or the standard decline message, and logs the response identifiers.
+     *
+     * @param array $validationSubject
+     *
+     * @throws LocalizedException
+     *
+     * @return ResultInterface
+     */
+    private function handleMissingStatusCode(array $validationSubject): ResultInterface
+    {
+        $message = trim((string)$this->transaction->getSomeError());
+
+        $this->logger->critical(sprintf(
+            'Buckaroo gateway response has no status code. '
+            . 'sub_code: %s, error: "%s", transaction_key: %s, invoice: %s',
+            (string)$this->transaction->getSubStatusCode(),
+            $message,
+            (string)($this->transaction['Key'] ?? ''),
+            (string)($this->transaction['Invoice'] ?? '')
+        ));
+
+        if (GatewayFailureDescription::isUninformative($message)) {
+            $message = '';
+        }
+
+        $this->disableKlarnaVoidRequest($validationSubject);
+
+        return $this->createResult(false, [__($message)]);
     }
 
     /**
@@ -172,15 +211,7 @@ class ResponseCodeSDKValidator extends AbstractValidator
      */
     private function handleFailureStatusCode(array $validationSubject, ?int $statusCode): ResultInterface
     {
-        $payment = SubjectReader::readPayment($validationSubject)->getPayment();
-        $methodInstanceClass = $payment->getMethodInstance();
-
-        if (in_array($methodInstanceClass->getCode(), [
-            'buckaroo_magento2_klarnakp',
-            'buckaroo_magento2_klarna',
-        ])) {
-            $methodInstanceClass::$requestOnVoid = false;
-        }
+        $this->disableKlarnaVoidRequest($validationSubject);
 
         $message = trim((string)$this->transaction->getSomeError());
 
@@ -204,6 +235,25 @@ class ResponseCodeSDKValidator extends AbstractValidator
         }
 
         return $this->createResult(false, [__($message)], [$statusCode]);
+    }
+
+    /**
+     * A failed Klarna payment must not send a void request for it
+     *
+     * @param array $validationSubject
+     *
+     * @return void
+     */
+    private function disableKlarnaVoidRequest(array $validationSubject): void
+    {
+        $payment = SubjectReader::readPayment($validationSubject)->getPayment();
+        $methodInstanceClass = $payment->getMethodInstance();
+        if (in_array($methodInstanceClass->getCode(), [
+            'buckaroo_magento2_klarnakp',
+            'buckaroo_magento2_klarna',
+        ])) {
+            $methodInstanceClass::$requestOnVoid = false;
+        }
     }
 
     /**
