@@ -29,6 +29,8 @@ use Magento\Sales\Model\Order;
  */
 class Uncancel
 {
+    private const PRODUCT_TYPE_CONFIGURABLE = 'configurable';
+
     /**
      * @var OrderRepositoryInterface
      */
@@ -168,19 +170,50 @@ class Uncancel
 
         foreach ($order->getAllItems() as $item) {
             // Stock is kept on the simple products: skip parents (configurable, bundle) that have children
-            if (!empty($item->getChildrenItems()) || (float)$item->getQtyCanceled() <= 0) {
+            if (!empty($item->getChildrenItems())) {
+                continue;
+            }
+
+            $qtyCanceled = $this->getCanceledQty($item);
+            if ($qtyCanceled <= 0) {
                 continue;
             }
 
             $sku = (string)$item->getSku();
             $released[$sku] = [
                 (int)$item->getProductId(),
-                ($released[$sku][1] ?? 0) + (float)$item->getQtyCanceled(),
+                ($released[$sku][1] ?? 0) + $qtyCanceled,
                 (string)$item->getProductType(),
             ];
         }
 
         return $released;
+    }
+
+    /**
+     * Quantity the cancel released for a simple product line
+     *
+     * Magento cancels a configurable product on its parent line only, so the child line keeps
+     * qty_canceled 0 and the released quantity has to be read from the parent. Bundle children
+     * carry their own qty_canceled.
+     *
+     * @param OrderItemInterface $item
+     *
+     * @return float
+     */
+    private function getCanceledQty(OrderItemInterface $item): float
+    {
+        $qtyCanceled = (float)$item->getQtyCanceled();
+        if ($qtyCanceled > 0) {
+            return $qtyCanceled;
+        }
+
+        $parent = $item->getParentItem();
+        if ($parent && $parent->getProductType() === self::PRODUCT_TYPE_CONFIGURABLE) {
+            return (float)$parent->getQtyCanceled();
+        }
+
+        return 0.0;
     }
 
     /**
