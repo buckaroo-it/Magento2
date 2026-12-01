@@ -197,6 +197,11 @@ class Uncancel
      * fixed-price bundle are cancelled on their parent line only, leaving the child lines at 0.
      * In that case the parent's cancelled quantity is scaled by the child's quantity per parent.
      *
+     * This holds when a dynamic-price bundle ships together too: for bundle lines
+     * Magento\Bundle\Model\Sales\Order\Plugin\Item::afterGetQtyToCancel uses
+     * getSimpleQtyToShip() instead of getQtyToShip(), so the children are not cancelled as
+     * shipping dummies and keep their own qty_canceled.
+     *
      * @param OrderItemInterface $item
      *
      * @return float
