@@ -29,8 +29,6 @@ use Magento\Sales\Model\Order;
  */
 class Uncancel
 {
-    private const PRODUCT_TYPE_CONFIGURABLE = 'configurable';
-
     /**
      * @var OrderRepositoryInterface
      */
@@ -193,9 +191,10 @@ class Uncancel
     /**
      * Quantity the cancel released for a simple product line
      *
-     * Magento cancels a configurable product on its parent line only, so the child line keeps
-     * qty_canceled 0 and the released quantity has to be read from the parent. Bundle children
-     * carry their own qty_canceled.
+     * Magento puts the cancelled quantity on the line that is invoiced: the child lines of a
+     * dynamic-price bundle carry their own qty_canceled, but a configurable product and a
+     * fixed-price bundle are cancelled on their parent line only, leaving the child lines at 0.
+     * In that case the parent's cancelled quantity is scaled by the child's quantity per parent.
      *
      * @param OrderItemInterface $item
      *
@@ -209,11 +208,11 @@ class Uncancel
         }
 
         $parent = $item->getParentItem();
-        if ($parent && $parent->getProductType() === self::PRODUCT_TYPE_CONFIGURABLE) {
-            return (float)$parent->getQtyCanceled();
+        if (!$parent || (float)$parent->getQtyCanceled() <= 0 || (float)$parent->getQtyOrdered() <= 0) {
+            return 0.0;
         }
 
-        return 0.0;
+        return (float)$parent->getQtyCanceled() * (float)$item->getQtyOrdered() / (float)$parent->getQtyOrdered();
     }
 
     /**
