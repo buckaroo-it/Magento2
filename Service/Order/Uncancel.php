@@ -10,6 +10,7 @@
  * @copyright Copyright (c) Buckaroo B.V.
  * @license   MIT
  */
+declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Service\Order;
 
@@ -202,17 +203,17 @@ class Uncancel
      */
     private function getCanceledQty(OrderItemInterface $item): float
     {
-        $qtyCanceled = (float)$item->getQtyCanceled();
-        if ($qtyCanceled > 0) {
-            return $qtyCanceled;
+        if ($item->getQtyCanceled() > 0) {
+            return (float)$item->getQtyCanceled();
         }
 
         $parent = $item->getParentItem();
-        if (!$parent || (float)$parent->getQtyCanceled() <= 0 || (float)$parent->getQtyOrdered() <= 0) {
+        if ($parent === null || !($parent->getQtyOrdered() > 0)) {
             return 0.0;
         }
 
-        return (float)$parent->getQtyCanceled() * (float)$item->getQtyOrdered() / (float)$parent->getQtyOrdered();
+        // Quantities come from the database as numeric strings
+        return $parent->getQtyCanceled() * $item->getQtyOrdered() / $parent->getQtyOrdered();
     }
 
     /**

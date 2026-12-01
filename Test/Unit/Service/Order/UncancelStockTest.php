@@ -48,17 +48,20 @@ class UncancelStockTest extends TestCase
 
         $simple = $this->item('24-MB01', 5, 1, 'simple');
         $shipped = $this->item('24-MB02', 6, 0, 'simple');
+        // The same simple product on a line of its own adds up with the configurable's child
+        $sameSku = $this->item('MH01-XS-Black', 11, 1, 'simple');
 
         $order = $this->createMock(Order::class);
         $order->method('getAllItems')->willReturn([
-            $configurable, $configurableChild, $dynamicBundle, $dynamicChild, $fixedBundle, $fixedChild, $simple, $shipped
+            $configurable, $configurableChild, $dynamicBundle, $dynamicChild, $fixedBundle, $fixedChild, $simple, $shipped,
+            $sameSku
         ]);
 
         $released = (new \ReflectionMethod(Uncancel::class, 'getReleasedQuantities'))
             ->invoke($this->uncancel(), $order);
 
         $this->assertSame([
-            'MH01-XS-Black' => [11, 2.0, 'simple'],
+            'MH01-XS-Black' => [11, 3.0, 'simple'],
             '24-WG081-blue' => [21, 3.0, 'simple'],
             '24-WG084'      => [31, 6.0, 'simple'],
             '24-MB01'       => [5, 1.0, 'simple'],
@@ -72,6 +75,24 @@ class UncancelStockTest extends TestCase
     {
         $child = $this->item('MH02-S-Red', 13, 0, 'simple');
         $parent = $this->item('MH02-S-Red', 12, 0, 'configurable', [$child]);
+        $child->method('getParentItem')->willReturn($parent);
+
+        $order = $this->createMock(Order::class);
+        $order->method('getAllItems')->willReturn([$parent, $child]);
+
+        $released = (new \ReflectionMethod(Uncancel::class, 'getReleasedQuantities'))
+            ->invoke($this->uncancel(), $order);
+
+        $this->assertSame([], $released);
+    }
+
+    /**
+     * A parent line without an ordered quantity releases nothing instead of dividing by zero.
+     */
+    public function testChildOfAParentWithoutOrderedQuantityReleasesNothing(): void
+    {
+        $child = $this->item('MH03-M-Blue', 15, 0, 'simple', [], 1);
+        $parent = $this->item('MH03-M-Blue', 14, 1, 'configurable', [$child], 0);
         $child->method('getParentItem')->willReturn($parent);
 
         $order = $this->createMock(Order::class);
@@ -104,10 +125,11 @@ class UncancelStockTest extends TestCase
         $item = $this->createMock(Item::class);
         $item->method('getSku')->willReturn($sku);
         $item->method('getProductId')->willReturn($productId);
-        $item->method('getQtyCanceled')->willReturn($qtyCanceled);
+        // Magento loads quantities from the database as numeric strings
+        $item->method('getQtyCanceled')->willReturn(sprintf('%.4F', $qtyCanceled));
         $item->method('getProductType')->willReturn($type);
         $item->method('getChildrenItems')->willReturn($children);
-        $item->method('getQtyOrdered')->willReturn($qtyOrdered);
+        $item->method('getQtyOrdered')->willReturn(sprintf('%.4F', $qtyOrdered));
 
         return $item;
     }
