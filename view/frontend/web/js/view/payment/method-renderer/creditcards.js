@@ -218,7 +218,8 @@ define(
                             cardNumber: 'cc-number-error',
                             expiryDate: 'cc-expiry-error',
                             cvc: 'cc-cvc-error'
-                        }
+                        },
+                        messages: this.getValidationMessages()
                     });
 
                     // Start the session and update the pay button state based on validation.
@@ -330,6 +331,36 @@ define(
                 } catch (error) {
                     this.paymentError($.mage.__("An error occurred while initializing the payment form. Please try again."));
                 }
+            },
+
+            /**
+             * Validation texts for the hosted fields, run through Magento's translation
+             * layer instead of using the SDK's built-in wording, so merchants can adjust
+             * them per store view (i18n CSV, theme translations or inline translation).
+             *
+             * @returns {Object}
+             */
+            getValidationMessages: function () {
+                const requiredMessage = $.mage.__('This is a required field.');
+
+                return {
+                    cardHolderName: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid cardholder name.')
+                    },
+                    cardNumber: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid card number.')
+                    },
+                    expiryDate: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid expiry date.')
+                    },
+                    cvc: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid CVC code.')
+                    }
+                };
             },
 
             /**

@@ -932,3 +932,7 @@
 "Your payment is being processed. You will receive an email as soon as it is confirmed.","Il tuo pagamento è in fase di elaborazione. Riceverai un'e-mail non appena sarà confermato."
 "Please select your product options and use Add to Cart.","Seleziona le opzioni del prodotto e usa Aggiungi al carrello."
 "Enter the Buckaroo Hosted Fields Client ID and Client Secret before setting Credit and Debit Cards (Hosted Fields) to Test or Live.","Inserisci il Client ID e il Client Secret di Buckaroo Hosted Fields prima di impostare Carte di credito e debito (Hosted Fields) su Test o Live."
+"Please enter a valid cardholder name.","Inserisci un nome del titolare della carta valido."
+"Please enter a valid card number.","Inserisci un numero di carta valido."
+"Please enter a valid expiry date.","Inserisci una data di scadenza valida."
+"Please enter a valid CVC code.","Inserisci un codice CVC valido."
