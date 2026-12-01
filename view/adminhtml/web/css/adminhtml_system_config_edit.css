@@ -435,3 +435,10 @@ a.bk-plugin-zone {
 .admin__fieldset.payment-method {
     display: block;
 }
+
+/* Hosted Fields credentials are required when the method is set to Test or Live */
+tr.buckaroo-required > td.label > label > span:after {
+    color: #e22626;
+    content: '*';
+    margin-left: 5px;
+}
