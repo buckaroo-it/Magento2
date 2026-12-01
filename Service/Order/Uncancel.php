@@ -10,6 +10,7 @@
  * @copyright Copyright (c) Buckaroo B.V.
  * @license   MIT
  */
+declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Service\Order;
 
@@ -168,19 +169,56 @@ class Uncancel
 
         foreach ($order->getAllItems() as $item) {
             // Stock is kept on the simple products: skip parents (configurable, bundle) that have children
-            if (!empty($item->getChildrenItems()) || (float)$item->getQtyCanceled() <= 0) {
+            if (!empty($item->getChildrenItems())) {
+                continue;
+            }
+
+            $qtyCanceled = $this->getCanceledQty($item);
+            if ($qtyCanceled <= 0) {
                 continue;
             }
 
             $sku = (string)$item->getSku();
             $released[$sku] = [
                 (int)$item->getProductId(),
-                ($released[$sku][1] ?? 0) + (float)$item->getQtyCanceled(),
+                ($released[$sku][1] ?? 0) + $qtyCanceled,
                 (string)$item->getProductType(),
             ];
         }
 
         return $released;
+    }
+
+    /**
+     * Quantity the cancel released for a simple product line
+     *
+     * Magento puts the cancelled quantity on the line that is invoiced: the child lines of a
+     * dynamic-price bundle carry their own qty_canceled, but a configurable product and a
+     * fixed-price bundle are cancelled on their parent line only, leaving the child lines at 0.
+     * In that case the parent's cancelled quantity is scaled by the child's quantity per parent.
+     *
+     * This holds when a dynamic-price bundle ships together too: for bundle lines
+     * Magento\Bundle\Model\Sales\Order\Plugin\Item::afterGetQtyToCancel uses
+     * getSimpleQtyToShip() instead of getQtyToShip(), so the children are not cancelled as
+     * shipping dummies and keep their own qty_canceled.
+     *
+     * @param OrderItemInterface $item
+     *
+     * @return float
+     */
+    private function getCanceledQty(OrderItemInterface $item): float
+    {
+        if ($item->getQtyCanceled() > 0) {
+            return (float)$item->getQtyCanceled();
+        }
+
+        $parent = $item->getParentItem();
+        if ($parent === null || !($parent->getQtyOrdered() > 0)) {
+            return 0.0;
+        }
+
+        // Quantities come from the database as numeric strings
+        return $parent->getQtyCanceled() * $item->getQtyOrdered() / $parent->getQtyOrdered();
     }
 
     /**
