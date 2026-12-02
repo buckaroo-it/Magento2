@@ -186,9 +186,9 @@ class RejectedPartialPaymentAttemptTest extends \Buckaroo\Magento2\Test\BaseTest
             ->willReturnCallback(fn($key) => $key === self::ATTEMPT ? $attempt : $this->makeAttempt(['entity_id' => null]));
 
         $giftcards = $this->getFakeMock('Buckaroo\Magento2\Model\ResourceModel\Giftcard\Collection')->getMock();
-        $giftcards->method('getItemByColumnValue')->willReturnCallback(
-            static fn($column, $value) => $value === 'boekenbon' ? new DataObject(['label' => 'Boekenbon']) : null
-        );
+        $giftcards->method('getItemByColumnValue')->willReturnMap([
+            ['servicecode', 'boekenbon', new DataObject(['label' => 'Boekenbon'])],
+        ]);
 
         return $this->getInstance($args + [
             'pushTransactionType' => $pushTransactionType,
