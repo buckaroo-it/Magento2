@@ -431,6 +431,10 @@ class DefaultProcessor implements PushProcessorInterface
      */
     protected function skipPush(): bool
     {
+        if ($this->isRejectedPartialPaymentAttempt()) {
+            return $this->acknowledgeRejectedPartialPaymentAttempt();
+        }
+
         // Skip Push based on specific condition
         if ($this->skipSpecificTypesOfRequsts()) {
             return true;
@@ -1461,6 +1465,87 @@ class DefaultProcessor implements PushProcessorInterface
     {
         return $this->isGroupTransactionPart()
             || (bool)$this->pushRequest->getRelatedtransactionPartialpayment();
+    }
+
+    /**
+     * Whether this push reports a voucher or giftcard that the gateway refused when it was applied
+     *
+     * Applying a voucher or giftcard in the checkout creates a transaction for the cart amount with
+     * the reserved order number as invoice number, also when the gateway refuses it straight away
+     * (unknown code, no balance). The shop stores that refused attempt as a group transaction without
+     * a partial payment relation and with the failed status. Its failed push can arrive, or be retried,
+     * after the order was placed and paid with other vouchers or methods; it says nothing about that
+     * order's payment.
+     *
+     * @return bool
+     */
+    protected function isRejectedPartialPaymentAttempt(): bool
+    {
+        if (!in_array(
+            $this->pushTransactionType->getStatusKey(),
+            $this->buckarooStatusCode->getFailedStatuses(),
+            true
+        )) {
+            return false;
+        }
+
+        $transactionKey = $this->pushRequest->getTransactions();
+        if (empty($transactionKey) || !empty($this->pushRequest->getRelatedtransactionPartialpayment())) {
+            return false;
+        }
+
+        if ($this->payment !== null
+            && $transactionKey === $this->payment->getAdditionalInformation(
+                BuckarooAdapter::BUCKAROO_ORIGINAL_TRANSACTION_KEY_KEY
+            )
+        ) {
+            return false;
+        }
+
+        return $this->isRefusedPartialPaymentRecord(
+            $this->groupTransaction->getGroupTransactionByTrxId($transactionKey)
+        );
+    }
+
+    /**
+     * Whether the stored group transaction is a voucher or giftcard the gateway refused when applied
+     *
+     * A part of a split payment is stored with the partialpayment relation, and a voucher or giftcard
+     * that paid the whole cart is stored with the success status; neither is a refused attempt.
+     *
+     * @param mixed $record
+     *
+     * @return bool
+     */
+    private function isRefusedPartialPaymentRecord($record): bool
+    {
+        return $record instanceof GroupTransaction
+            && $record->getEntityId()
+            && $record->getType() !== 'partialpayment'
+            && (int)$record->getData('status') !== BuckarooStatusCode::SUCCESS
+            && $this->getPartialPaymentMethods()->isPartialPayment((string)$record->getData('servicecode'));
+    }
+
+    /**
+     * Confirm the push of a refused voucher or giftcard attempt without changing the order
+     *
+     * Answering with an error makes Buckaroo retry the push, so it is confirmed instead.
+     *
+     * @return bool
+     */
+    protected function acknowledgeRejectedPartialPaymentAttempt(): bool
+    {
+        $this->logger->addDebug(sprintf(
+            '[%s:%s] - Push of a refused partial payment attempt acknowledged without changing the order'
+            . ' | Order: %s | Transaction: %s | Status: %s',
+            __METHOD__,
+            __LINE__,
+            $this->order->getIncrementId(),
+            $this->pushRequest->getTransactions(),
+            $this->pushRequest->getStatusCode()
+        ));
+
+        return true;
     }
 
     /**
