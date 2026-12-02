@@ -942,6 +942,7 @@
 "Your payment is being processed. You will receive an email as soon as it is confirmed.","Ihre Zahlung wird verarbeitet. Sie erhalten eine E-Mail, sobald sie bestätigt ist."
 "Please select your product options and use Add to Cart.","Bitte wählen Sie die Produktoptionen und nutzen Sie In den Warenkorb."
 "Enter the Buckaroo Hosted Fields Client ID and Client Secret before setting Credit and Debit Cards (Hosted Fields) to Test or Live.","Geben Sie die Buckaroo Hosted Fields Client ID und das Client Secret ein, bevor Sie Kredit- und Debitkarten (Hosted Fields) auf Test oder Live setzen."
+"Enter the Buckaroo Hosted Fields Client ID and Client Secret, or let them inherit from the parent scope, while Credit and Debit Cards (Hosted Fields) is set to Test or Live for this scope.","Geben Sie die Buckaroo Hosted Fields Client ID und das Client Secret ein oder lassen Sie sie vom übergeordneten Bereich erben, solange Kredit- und Debitkarten (Hosted Fields) für diesen Bereich auf Test oder Live steht."
 "Please enter a valid cardholder name.","Bitte geben Sie einen gültigen Karteninhabernamen ein."
 "Please enter a valid card number.","Bitte geben Sie eine gültige Kartennummer ein."
 "Please enter a valid expiry date.","Bitte geben Sie ein gültiges Ablaufdatum ein."

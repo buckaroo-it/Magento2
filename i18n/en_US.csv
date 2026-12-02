@@ -266,3 +266,4 @@
 "Restore my cart","Restore my cart"
 "Unable to restore your cart. Please try again or contact support.","Unable to restore your cart. Please try again or contact support."
 "Enter the Buckaroo Hosted Fields Client ID and Client Secret before setting Credit and Debit Cards (Hosted Fields) to Test or Live.","Enter the Buckaroo Hosted Fields Client ID and Client Secret before setting Credit and Debit Cards (Hosted Fields) to Test or Live."
+"Enter the Buckaroo Hosted Fields Client ID and Client Secret, or let them inherit from the parent scope, while Credit and Debit Cards (Hosted Fields) is set to Test or Live for this scope.","Enter the Buckaroo Hosted Fields Client ID and Client Secret, or let them inherit from the parent scope, while Credit and Debit Cards (Hosted Fields) is set to Test or Live for this scope."
