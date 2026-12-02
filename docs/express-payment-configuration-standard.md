@@ -1,6 +1,6 @@
 # Express payment method configuration standard
 
-**Status: proposed under BTI-1557, awaiting sign-off from Rene and Sander.**
+**Status: proposed under BTI-1557, pending review.**
 Reference implementation: PayPal Express. Apple Pay and Google Pay were brought in line in BTI-1557;
 section 4 records what changed per method.
 The WooCommerce plugin should be checked against this document, so it describes settings by
