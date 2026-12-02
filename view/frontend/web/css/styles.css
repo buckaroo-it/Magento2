@@ -133,6 +133,34 @@
 .bk-mrcash {
     margin-top: 10px;
 }
+.bk-mrcash-modes {
+    margin: 0 0 15px;
+}
+.bk-mrcash-modes .field.choice {
+    margin-bottom: 8px;
+}
+.bk-mrcash-hosted-fields .bk-hf-field {
+    margin-bottom: 1rem;
+}
+.bk-mrcash-hosted-fields .bk-hf-wrapper {
+    box-sizing: border-box;
+    height: 3rem;
+    width: 100%;
+    padding: .5rem .75rem;
+    border-radius: .25rem;
+    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, .1), 0 1px 2px -1px rgba(0, 0, 0, .1);
+}
+.bk-mrcash-hosted-fields .bk-hf-clear {
+    float: right;
+    margin-left: .5rem;
+    color: #6b7280;
+}
+.bk-mrcash-hosted-fields .bk-hf-clear:hover {
+    color: #1f2937;
+}
+.bk-mrcash-qr-note {
+    margin-bottom: 15px;
+}
 .checkout-payment-method .payment-method-title.bk-payment {
     padding: 15px 0;
 }

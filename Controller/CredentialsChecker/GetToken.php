@@ -14,11 +14,13 @@
 namespace Buckaroo\Magento2\Controller\CredentialsChecker;
 
 use Buckaroo\Magento2\Model\ConfigProvider\Method\Creditcards;
+use Buckaroo\Magento2\Model\ConfigProvider\Method\Mrcash;
 use Buckaroo\Magento2\Service\CheckoutTokenRequestGuard;
 use Buckaroo\Magento2\Service\Creditcard\HostedFieldsTokenClient;
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
 use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\CsrfAwareActionInterface;
 use Magento\Framework\App\Request\InvalidRequestException;
 use Magento\Framework\App\RequestInterface;
@@ -37,6 +39,11 @@ use Magento\Store\Model\StoreManagerInterface;
 class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActionInterface
 {
     private const RATE_LIMIT_SCOPE = 'hostedfields';
+
+    /**
+     * Request parameter naming the payment method the fields are for; empty means the credit cards
+     */
+    public const PAYMENT_METHOD_PARAM = 'payment_method';
 
     /**
      * @var JsonFactory
@@ -74,6 +81,11 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
     protected $requestGuard;
 
     /**
+     * @var Mrcash
+     */
+    private $configProviderMrcash;
+
+    /**
      * @param Context $context
      * @param JsonFactory $resultJsonFactory
      * @param BuckarooLoggerInterface $logger
@@ -82,6 +94,7 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
      * @param StoreManagerInterface $storeManager
      * @param HostedFieldsTokenClient $tokenClient
      * @param CheckoutTokenRequestGuard $requestGuard
+     * @param Mrcash|null $configProviderMrcash
      * @throws NoSuchEntityException
      */
     public function __construct(
@@ -92,7 +105,8 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
         EncryptorInterface $encryptor,
         StoreManagerInterface $storeManager,
         HostedFieldsTokenClient $tokenClient,
-        CheckoutTokenRequestGuard $requestGuard
+        CheckoutTokenRequestGuard $requestGuard,
+        ?Mrcash $configProviderMrcash = null
     ) {
         $this->resultJsonFactory = $resultJsonFactory;
         $this->logger = $logger;
@@ -101,6 +115,8 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
         $this->store = $storeManager->getStore();
         $this->tokenClient = $tokenClient;
         $this->requestGuard = $requestGuard;
+        $this->configProviderMrcash = $configProviderMrcash
+            ?? ObjectManager::getInstance()->get(Mrcash::class);
         parent::__construct($context);
     }
 
@@ -182,10 +198,19 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
     /**
      * Retrieve the list of allowed issuers.
      *
+     * Bancontact is its own Hosted Fields service that the SDK does not combine with card issuers,
+     * and it is only served while Hosted Fields are enabled for Bancontact.
+     *
      * @return array|null
      */
     protected function getAllowedIssuers()
     {
+        if ($this->getRequest()->getParam(self::PAYMENT_METHOD_PARAM) === Mrcash::CODE) {
+            return $this->configProviderMrcash->isHostedFieldsEnabled($this->store)
+                ? [Mrcash::HOSTED_FIELDS_SERVICE]
+                : null;
+        }
+
         try {
             return $this->configProviderCreditcard->getSupportedServices();
         } catch (\Exception $e) {

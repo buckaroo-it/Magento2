@@ -18,6 +18,7 @@ namespace Buckaroo\Magento2\Test\Unit\Controller\CredentialsChecker;
 use Buckaroo\Magento2\Controller\CredentialsChecker\GetToken;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\Creditcards;
+use Buckaroo\Magento2\Model\ConfigProvider\Method\Mrcash;
 use Buckaroo\Magento2\Service\CheckoutTokenRequestGuard;
 use Buckaroo\Magento2\Service\Creditcard\HostedFieldsTokenClient;
 use Buckaroo\Magento2\Test\BaseTest;
@@ -117,6 +118,56 @@ class GetTokenTest extends BaseTest
     }
 
     /**
+     * Bancontact gets its own Hosted Fields service, never combined with the card issuers.
+     */
+    public function testBancontactRequestReturnsTheBancontactService(): void
+    {
+        $tokenClient = $this->createMock(HostedFieldsTokenClient::class);
+        $tokenClient->method('fetchToken')->willReturn(['access_token' => 'token', 'expires_in' => 840]);
+
+        $mrcash = $this->createMock(Mrcash::class);
+        $mrcash->expects($this->once())->method('isHostedFieldsEnabled')->willReturn(true);
+
+        $this->buildInstance($this->createGuardMock(true), $tokenClient, null, Mrcash::CODE, $mrcash)->execute();
+
+        $this->assertFalse($this->capturedData['error']);
+        $this->assertSame(['BancontactMrCash'], $this->capturedData['data']['issuers']);
+    }
+
+    /**
+     * No token is minted for Bancontact while its Hosted Fields are disabled.
+     */
+    public function testBancontactRequestIsRefusedWhileHostedFieldsAreDisabled(): void
+    {
+        $tokenClient = $this->createMock(HostedFieldsTokenClient::class);
+        $tokenClient->expects($this->never())->method('fetchToken');
+
+        $mrcash = $this->createMock(Mrcash::class);
+        $mrcash->method('isHostedFieldsEnabled')->willReturn(false);
+
+        $this->buildInstance($this->createGuardMock(true), $tokenClient, null, Mrcash::CODE, $mrcash)->execute();
+
+        $this->assertSame(400, $this->capturedCode);
+        $this->assertTrue($this->capturedData['error']);
+    }
+
+    /**
+     * Without the Bancontact parameter the credit card issuers are returned, as before.
+     */
+    public function testCardRequestKeepsTheCardIssuers(): void
+    {
+        $tokenClient = $this->createMock(HostedFieldsTokenClient::class);
+        $tokenClient->method('fetchToken')->willReturn(['access_token' => 'token', 'expires_in' => 840]);
+
+        $mrcash = $this->createMock(Mrcash::class);
+        $mrcash->expects($this->never())->method('isHostedFieldsEnabled');
+
+        $this->buildInstance($this->createGuardMock(true), $tokenClient, null, null, $mrcash)->execute();
+
+        $this->assertSame(['Visa'], $this->capturedData['data']['issuers']);
+    }
+
+    /**
      * A failed form-key check yields a JSON 403 response.
      */
     public function testCsrfValidationRejectsInvalidFormKey(): void
@@ -138,16 +189,23 @@ class GetTokenTest extends BaseTest
      * @param CheckoutTokenRequestGuard    $guard
      * @param HostedFieldsTokenClient|null $tokenClient
      * @param EncryptorInterface|null      $encryptor
+     * @param string|null                  $paymentMethod
+     * @param Mrcash|null                  $mrcash
      *
      * @return GetToken
      */
     private function buildInstance(
         CheckoutTokenRequestGuard $guard,
         ?HostedFieldsTokenClient $tokenClient = null,
-        ?EncryptorInterface $encryptor = null
+        ?EncryptorInterface $encryptor = null,
+        ?string $paymentMethod = null,
+        ?Mrcash $mrcash = null
     ): GetToken {
+        $request = $this->createMock(Http::class);
+        $request->method('getParam')->willReturnMap([[GetToken::PAYMENT_METHOD_PARAM, null, $paymentMethod]]);
+
         $context = $this->createMock(Context::class);
-        $context->method('getRequest')->willReturn($this->createMock(Http::class));
+        $context->method('getRequest')->willReturn($request);
 
         $storeManager = $this->createMock(StoreManagerInterface::class);
         $storeManager->method('getStore')->willReturn($this->createMock(StoreInterface::class));
@@ -172,7 +230,8 @@ class GetTokenTest extends BaseTest
             $encryptor,
             $storeManager,
             $tokenClient ?? $this->createMock(HostedFieldsTokenClient::class),
-            $guard
+            $guard,
+            $mrcash ?? $this->createMock(Mrcash::class)
         );
     }
 

@@ -144,10 +144,6 @@
         <plugin name="buckaroo_magento2_fee_total_converter" type="Buckaroo\Magento2\Plugin\TotalsConverter" />
     </type>
 
-    <type name="Magento\Framework\View\Asset\Minification">
-        <plugin name="my-exclude" type="Buckaroo\Magento2\Plugin\ExcludeFilesFromMinification" />
-    </type>
-
     <type name="Magento\CatalogInventory\Model\Configuration">
         <plugin name="buckarooCatalogInventoryConfiguration" type="Buckaroo\Magento2\Plugin\CatalogInventory\Model\Configuration" />
     </type>
@@ -2649,7 +2645,7 @@
     <virtualType name="MrcashOrderCommand" type="BuckarooOrderCommand">
         <arguments>
             <argument name="requestBuilder" xsi:type="object">MrcashOrderRequest</argument>
-            <argument name="client" xsi:type="object">TransactionPay</argument>
+            <argument name="client" xsi:type="object">Buckaroo\Magento2\Gateway\Http\Client\TransactionPayOrPayWithToken</argument>
         </arguments>
     </virtualType>
     <!-- Mrcash Order Command - Request Builder -->
@@ -2657,7 +2653,7 @@
         <arguments>
             <argument name="builders" xsi:type="array">
                 <item name="order_request" xsi:type="string">BuckarooOrderRequest</item>
-                <item name="token_encrypted_data" xsi:type="string">Buckaroo\Magento2\Gateway\Request\TokenEncryptedDataBuilder</item>
+                <item name="hosted_fields" xsi:type="string">Buckaroo\Magento2\Gateway\Request\BancontactHostedFieldsDataBuilder</item>
             </argument>
         </arguments>
     </virtualType>

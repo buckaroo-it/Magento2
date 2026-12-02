@@ -76,11 +76,18 @@
         <group id="buckaroo_magento2_default" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
             <label>Method Specific Configuration</label>
 
-            <field id="card_design" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
-                <label>Client Side</label>
-                <comment><![CDATA[Enable or disable client sided payment method behavior.]]></comment>
+            <field id="hosted_fields" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Hosted Fields</label>
+                <comment><![CDATA[Let customers enter their Bancontact card details in the checkout through Buckaroo Hosted Fields. Uses the Hosted Fields Client ID, Client Secret, placeholders and styling configured under Credit and Debit Cards. Without those credentials, or when disabled, customers are redirected to Buckaroo.]]></comment>
                 <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                <config_path>payment/buckaroo_magento2_mrcash/client_side</config_path>
+                <config_path>payment/buckaroo_magento2_mrcash/hosted_fields</config_path>
+            </field>
+
+            <field id="qr_code" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Bancontact QR Code</label>
+                <comment><![CDATA[Let customers choose to pay by scanning a Bancontact QR code with the Bancontact app on a page of your store.]]></comment>
+                <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                <config_path>payment/buckaroo_magento2_mrcash/qr_code</config_path>
             </field>
         </group>
 

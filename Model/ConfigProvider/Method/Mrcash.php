@@ -23,12 +23,34 @@ use Magento\Framework\Data\Form\FormKey;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\UrlInterface;
 use Magento\Framework\View\Asset\Repository;
+use Magento\Store\Model\ScopeInterface;
 
 class Mrcash extends AbstractConfigProvider
 {
     public const CODE = 'buckaroo_magento2_mrcash';
 
-    public const XPATH_MRCASH_USE_CLIENT_SIDE = 'client_side';
+    /**
+     * Card details are entered in the checkout through Buckaroo Hosted Fields
+     */
+    public const XPATH_MRCASH_HOSTED_FIELDS = 'hosted_fields';
+
+    /**
+     * Shoppers can choose to pay by scanning a Bancontact QR code on a store page
+     */
+    public const XPATH_MRCASH_QR_CODE = 'qr_code';
+
+    /**
+     * Hosted Fields service for Bancontact; the SDK does not combine it with card issuers
+     */
+    public const HOSTED_FIELDS_SERVICE = 'BancontactMrCash';
+
+    /**
+     * Checkout mode values stored in the payment's client_side_mode
+     */
+    public const CHECKOUT_MODE_HOSTED_FIELDS = 'cc';
+    public const CHECKOUT_MODE_QR_CODE = 'mobile';
+
+    public const CARD_NUMBER_PLACEHOLDER = '6703 xxxx xxxx xxxx';
 
     public const MRCASH_REDIRECT_URL = '/buckaroo/mrcash/pay';
     public const XPATH_MRCASH_PAYMENT_FEE              = 'payment/buckaroo_magento2_mrcash/payment_fee';
@@ -44,6 +66,11 @@ class Mrcash extends AbstractConfigProvider
     private $urlBuilder;
 
     /**
+     * @var Creditcards
+     */
+    private $creditcardsConfig;
+
+    /**
      * @param Repository           $assetRepo
      * @param ScopeConfigInterface $scopeConfig
      * @param AllowedCurrencies    $allowedCurrencies
@@ -51,6 +78,7 @@ class Mrcash extends AbstractConfigProvider
      * @param LogoService          $logoService
      * @param FormKey              $formKey
      * @param UrlInterface         $urlBuilder
+     * @param Creditcards          $creditcardsConfig
      */
     public function __construct(
         Repository $assetRepo,
@@ -59,12 +87,14 @@ class Mrcash extends AbstractConfigProvider
         PaymentFee $paymentFeeHelper,
         LogoService $logoService,
         FormKey $formKey,
-        UrlInterface $urlBuilder
+        UrlInterface $urlBuilder,
+        Creditcards $creditcardsConfig
     ) {
         parent::__construct($assetRepo, $scopeConfig, $allowedCurrencies, $paymentFeeHelper, $logoService);
 
         $this->formKey = $formKey;
         $this->urlBuilder = $urlBuilder;
+        $this->creditcardsConfig = $creditcardsConfig;
     }
 
     /**
@@ -79,23 +109,66 @@ class Mrcash extends AbstractConfigProvider
             return [];
         }
 
-        return $this->fullConfig([
-            'useClientSide' => (int)$this->useClientSide(),
+        $useHostedFields = $this->isHostedFieldsEnabled();
+
+        $config = [
+            'useHostedFields' => $useHostedFields,
+            'useQrCode'       => $this->isQrCodeEnabled(),
             // On the store's own base URL: a store may not live at the host root
-            'redirecturl'   => $this->urlBuilder->getUrl('buckaroo/mrcash/pay') . '?form_key=' . $this->getFormKey(),
-        ]);
+            'redirecturl'     => $this->urlBuilder->getUrl('buckaroo/mrcash/pay') . '?form_key=' . $this->getFormKey(),
+        ];
+
+        if ($useHostedFields) {
+            $config['placeholders'] = $this->getHostedFieldsPlaceholders();
+            $config['styling'] = $this->creditcardsConfig->getHostedFieldsStyling();
+        }
+
+        return $this->fullConfig($config);
     }
 
     /**
-     * Get Use Client Side
+     * Hosted Fields are used when enabled for Bancontact and the Hosted Fields credentials are set
+     *
+     * The credentials are shared with the Credit and Debit Card Hosted Fields. Without them the
+     * fields cannot load, so Bancontact keeps the standard redirect.
      *
      * @param null|int|string $store
      *
-     * @return mixed
+     * @return bool
      */
-    public function useClientSide($store = null)
+    public function isHostedFieldsEnabled($store = null): bool
     {
-        return $this->getMethodConfigValue(self::XPATH_MRCASH_USE_CLIENT_SIDE, $store);
+        return (bool)$this->getMethodConfigValue(self::XPATH_MRCASH_HOSTED_FIELDS, $store)
+            && $this->creditcardsConfig->hasHostedFieldsCredentials($store);
+    }
+
+    /**
+     * Whether shoppers may choose to pay by scanning a Bancontact QR code in the store
+     *
+     * @param null|int|string $store
+     *
+     * @return bool
+     */
+    public function isQrCodeEnabled($store = null): bool
+    {
+        return (bool)$this->getMethodConfigValue(self::XPATH_MRCASH_QR_CODE, $store);
+    }
+
+    /**
+     * Placeholders of the Bancontact Hosted Fields; Bancontact cards have no CVC
+     *
+     * The cardholder name and expiry date share the Credit and Debit Card placeholders. The card
+     * number placeholder there shows a credit card number, so Bancontact shows its own.
+     *
+     * @return array<string, string>
+     */
+    private function getHostedFieldsPlaceholders(): array
+    {
+        return [
+            'cardholderName' => $this->creditcardsConfig->getPlaceholderCardholderName(),
+            'cardNumber'     => self::CARD_NUMBER_PLACEHOLDER,
+            'expiryDate'     => $this->creditcardsConfig->getPlaceholderExpiryDate(),
+        ];
     }
 
     /**
@@ -121,7 +194,7 @@ class Mrcash extends AbstractConfigProvider
     {
         $paymentFee = $this->scopeConfig->getValue(
             self::XPATH_MRCASH_PAYMENT_FEE,
-            \Magento\Store\Model\ScopeInterface::SCOPE_STORE,
+            ScopeInterface::SCOPE_STORE,
             $storeId
         );
 

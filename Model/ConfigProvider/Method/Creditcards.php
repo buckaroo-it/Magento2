@@ -127,16 +127,41 @@ class Creditcards extends AbstractConfigProvider
                 'expiryDate'     => $this->getPlaceholderExpiryDate(),
                 'cvc'            => $this->getPlaceholderCvc(),
             ],
-            'styling'           => [
-                'textColor'         => $this->getFieldTextColor(),
-                'backgroundColor'   => $this->getFieldBackgroundColor(),
-                'borderColor'       => $this->getFieldBorderColor(),
-                'placeholderColor'  => $this->getFieldPlaceholderColor(),
-                'fontSize'          => $this->getFieldFontSize(),
-                'fontFamily'        => $this->getFieldFontFamily(),
-                'borderRadius'      => $this->getFieldBorderRadius(),
-            ],
+            'styling'           => $this->getHostedFieldsStyling(),
         ]);
+    }
+
+    /**
+     * Styling of the Hosted Fields, shared by every payment method that renders them
+     *
+     * @param null|int|string $storeId
+     *
+     * @return array<string, string>
+     */
+    public function getHostedFieldsStyling($storeId = null): array
+    {
+        return [
+            'textColor'         => $this->getFieldTextColor($storeId),
+            'backgroundColor'   => $this->getFieldBackgroundColor($storeId),
+            'borderColor'       => $this->getFieldBorderColor($storeId),
+            'placeholderColor'  => $this->getFieldPlaceholderColor($storeId),
+            'fontSize'          => $this->getFieldFontSize($storeId),
+            'fontFamily'        => $this->getFieldFontFamily($storeId),
+            'borderRadius'      => $this->getFieldBorderRadius($storeId),
+        ];
+    }
+
+    /**
+     * Whether both Hosted Fields credentials are configured
+     *
+     * @param null|int|string $store
+     *
+     * @return bool
+     */
+    public function hasHostedFieldsCredentials($store = null): bool
+    {
+        return !empty($this->getHostedFieldsClientId($store))
+            && !empty($this->getHostedFieldsClientSecret($store));
     }
 
     /**

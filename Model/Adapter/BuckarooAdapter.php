@@ -46,6 +46,13 @@ use Magento\Store\Model\StoreManagerInterface;
  */
 class BuckarooAdapter
 {
+    /**
+     * Request key naming the SDK method to send the request with, when it differs from the
+     * method's own one; the payment method code still selects the configuration (test/live mode).
+     * It is stripped before the request is built.
+     */
+    public const SDK_METHOD_KEY = 'buckaroo_sdk_method';
+
     /** Total and connect timeout (seconds) for status lookups after a lost answer */
     private const LOOKUP_TIMEOUTS = [6, 3];
 
@@ -182,8 +189,10 @@ class BuckarooAdapter
             unset($data[CultureDataBuilder::CULTURE_KEY]);
         }
 
+        $sdkMethod = $this->extractSdkMethod($method, $data);
+
         $this->setClientSdk($method, $orderStoreId, $skipActiveCheck, $originalTransactionWasTest, $cultureOverride);
-        $payment = $this->buckaroo->method($this->getMethodName($method));
+        $payment = $this->buckaroo->method($sdkMethod);
 
         try {
             if ($this->isCreditManagementOfType($data, BuilderComposite::TYPE_ORDER)) {
@@ -504,6 +513,22 @@ class BuckarooAdapter
         $methodCode = $this->paymentMethodCodeResolver->resolve($paymentMethod);
 
         return $methodCode === null ? $paymentMethod : str_replace('buckaroo_magento2_', '', $methodCode);
+    }
+
+    /**
+     * SDK method to send the request with, taking the request's override out of the data
+     *
+     * @param string $method
+     * @param array  $data
+     *
+     * @return string
+     */
+    private function extractSdkMethod(string $method, array &$data): string
+    {
+        $override = $data[self::SDK_METHOD_KEY] ?? null;
+        unset($data[self::SDK_METHOD_KEY]);
+
+        return is_string($override) && $override !== '' ? $override : $this->getMethodName($method);
     }
 
     /**

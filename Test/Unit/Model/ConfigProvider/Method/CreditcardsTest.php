@@ -108,6 +108,8 @@ class CreditcardsTest extends BaseTest
         $this->assertArrayHasKey('allowedCurrencies', $config);
         $this->assertTrue(in_array('EUR', $config['allowedCurrencies']));
         $this->assertArrayHasKey('creditcards', $config);
+        $this->assertArrayHasKey('styling', $config);
+        $this->assertSame($instance->getHostedFieldsStyling(), $config['styling']);
         $this->assertIsArray($config['creditcards']);
     }
 
@@ -182,5 +184,62 @@ class CreditcardsTest extends BaseTest
         $result = $instance->getPaymentFee();
 
         $this->assertEquals($expected, $result);
+    }
+
+    /**
+     * @param mixed $clientId
+     * @param mixed $clientSecret
+     * @param bool  $expected
+     */
+    #[DataProvider('hostedFieldsCredentialsProvider')]
+    public function testHostedFieldsCredentialsNeedBothValues($clientId, $clientSecret, bool $expected)
+    {
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->method('getValue')->willReturnMap([
+            [Creditcards::XPATH_CREDITCARDS_HOSTED_FIELDS_CLIENT_ID, ScopeInterface::SCOPE_STORE, 4, $clientId],
+            [Creditcards::XPATH_CREDITCARDS_HOSTED_FIELDS_CLIENT_SECRET, ScopeInterface::SCOPE_STORE, 4, $clientSecret],
+        ]);
+
+        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
+
+        $this->assertSame($expected, $instance->hasHostedFieldsCredentials(4));
+    }
+
+    public static function hostedFieldsCredentialsProvider(): array
+    {
+        return [
+            'both set'       => ['id', 'secret', true],
+            'id missing'     => [null, 'secret', false],
+            'secret missing' => ['id', '', false],
+        ];
+    }
+
+    public function testHostedFieldsStylingIsReadForTheGivenStore()
+    {
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->method('getValue')->willReturnMap([
+            [Creditcards::XPATH_CREDITCARDS_FIELD_TEXT_COLOR, ScopeInterface::SCOPE_STORE, 5, '#010101'],
+            [Creditcards::XPATH_CREDITCARDS_FIELD_BACKGROUND_COLOR, ScopeInterface::SCOPE_STORE, 5, '__EMPTY__'],
+            [Creditcards::XPATH_CREDITCARDS_FIELD_BORDER_COLOR, ScopeInterface::SCOPE_STORE, 5, '#020202'],
+            [Creditcards::XPATH_CREDITCARDS_FIELD_PLACEHOLDER_COLOR, ScopeInterface::SCOPE_STORE, 5, '#030303'],
+            [Creditcards::XPATH_CREDITCARDS_FIELD_FONT_SIZE, ScopeInterface::SCOPE_STORE, 5, '16px'],
+            [Creditcards::XPATH_CREDITCARDS_FIELD_FONT_FAMILY, ScopeInterface::SCOPE_STORE, 5, 'Arial'],
+            [Creditcards::XPATH_CREDITCARDS_FIELD_BORDER_RADIUS, ScopeInterface::SCOPE_STORE, 5, '3px'],
+        ]);
+
+        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
+
+        $this->assertSame(
+            [
+                'textColor'        => '#010101',
+                'backgroundColor'  => 'transparent',
+                'borderColor'      => '#020202',
+                'placeholderColor' => '#030303',
+                'fontSize'         => '16px',
+                'fontFamily'       => 'Arial',
+                'borderRadius'     => '3px',
+            ],
+            $instance->getHostedFieldsStyling(5)
+        );
     }
 }

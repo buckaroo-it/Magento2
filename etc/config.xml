@@ -257,7 +257,8 @@
                 <refund_extra_fields>customeriban,customeraccountname,customerbic</refund_extra_fields>
                 <refund_extra_fields_labels>customer iban,customer account name,customer bic</refund_extra_fields_labels>
                 <available_in_backend>0</available_in_backend>
-                <client_side>0</client_side>
+                <hosted_fields>0</hosted_fields>
+                <qr_code>0</qr_code>
                 <can_authorize>0</can_authorize>
                 <can_capture>0</can_capture>
                 <can_capture_partial>0</can_capture_partial>
