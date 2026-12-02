@@ -926,6 +926,7 @@
 "Your payment is being processed. You will receive an email as soon as it is confirmed.","Je betaling wordt verwerkt. Je ontvangt een e-mail zodra deze is bevestigd."
 "Please select your product options and use Add to Cart.","Kies de productopties en gebruik In winkelwagen."
 "Enter the Buckaroo Hosted Fields Client ID and Client Secret before setting Credit and Debit Cards (Hosted Fields) to Test or Live.","Vul de Buckaroo Hosted Fields Client ID en Client Secret in voordat je Credit- en debitkaarten (Hosted Fields) op Test of Live zet."
+"Enter the Buckaroo Hosted Fields Client ID and Client Secret, or let them inherit from the parent scope, while Credit and Debit Cards (Hosted Fields) is set to Test or Live for this scope.","Vul de Buckaroo Hosted Fields Client ID en Client Secret in of laat ze overnemen van het bovenliggende bereik, zolang Credit- en debitkaarten (Hosted Fields) voor dit bereik op Test of Live staat."
 "Please enter a valid cardholder name.","Voer een geldige naam van de kaarthouder in."
 "Please enter a valid card number.","Voer een geldig kaartnummer in."
 "Please enter a valid expiry date.","Voer een geldige vervaldatum in."

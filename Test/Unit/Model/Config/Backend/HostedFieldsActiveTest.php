@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Buckaroo\Magento2\Test\Unit\Model\Config\Backend;
 
 use Buckaroo\Magento2\Model\Config\Backend\HostedFieldsActive;
+use Buckaroo\Magento2\Model\Config\HostedFieldsScopeConfig;
 use Buckaroo\Magento2\Test\BaseTest;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Exception\LocalizedException;
@@ -61,8 +62,8 @@ class HostedFieldsActiveTest extends BaseTest
     private function createInstance($mode, ?array $fieldsetData, string $scope = 'default', int $scopeId = 0)
     {
         $instance = $this->getInstance([
-            'config'       => $this->scopeConfig,
-            'storeManager' => $this->storeManager,
+            'config'             => $this->scopeConfig,
+            'hostedFieldsConfig' => new HostedFieldsScopeConfig($this->scopeConfig, $this->storeManager),
         ]);
 
         $instance->setValue($mode);
