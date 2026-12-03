@@ -69,6 +69,9 @@ abstract class AbstractInvoiceDataBuilder extends AbstractDataBuilder
     {
         $data = parent::initialize($buildSubject);
 
+        // Shared builder: decide again for every capture, a full capture must not carry over to the next one
+        $this->capturePartial = true;
+
         $order = $this->getOrder();
 
         $totalOrder = $order->getGrandTotal();
