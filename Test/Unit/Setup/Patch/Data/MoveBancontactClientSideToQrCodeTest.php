@@ -83,6 +83,7 @@ class MoveBancontactClientSideToQrCodeTest extends TestCase
             $select->method('from')->willReturnSelf();
             $select->method('where')->willReturnCallback(
                 function ($condition, $path) use ($select, &$pathsBySelect) {
+                    $this->assertSame('path = ?', $condition);
                     $pathsBySelect[spl_object_id($select)] = $path;
                     return $select;
                 }

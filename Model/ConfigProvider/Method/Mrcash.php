@@ -226,10 +226,12 @@ class Mrcash extends AbstractConfigProvider
      */
     private function getMethodConfigValues(array $fields, $store): array
     {
-        return array_map(
-            fn (string $field): string => trim((string)$this->getMethodConfigValue($field, $store)),
-            $fields
-        );
+        $values = [];
+        foreach ($fields as $key => $field) {
+            $values[$key] = trim((string)$this->getMethodConfigValue($field, $store));
+        }
+
+        return $values;
     }
 
     /**
