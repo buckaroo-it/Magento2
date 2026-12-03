@@ -18,6 +18,7 @@ namespace Buckaroo\Magento2\Test\Unit\Controller\CredentialsChecker;
 use Buckaroo\Magento2\Controller\CredentialsChecker\GetToken;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\Creditcards;
+use Buckaroo\Magento2\Model\ConfigProvider\Method\Mrcash;
 use Buckaroo\Magento2\Service\CheckoutTokenRequestGuard;
 use Buckaroo\Magento2\Service\Creditcard\HostedFieldsTokenClient;
 use Buckaroo\Magento2\Test\BaseTest;
@@ -117,6 +118,58 @@ class GetTokenTest extends BaseTest
     }
 
     /**
+     * The credit cards keep their own rate limit budget.
+     */
+    public function testCreditCardTokenUsesTheCreditCardRateLimit(): void
+    {
+        $tokenClient = $this->createMock(HostedFieldsTokenClient::class);
+        $tokenClient->method('fetchToken')->willReturn(['access_token' => 'token', 'expires_in' => 840]);
+
+        $guard = $this->createGuardMock(true);
+        $guard->expects($this->once())->method('consumeRateLimit')->with('hostedfields')->willReturn(true);
+
+        $this->buildInstance($guard, $tokenClient)->execute();
+
+        $this->assertSame(['Visa'], $this->capturedData['data']['issuers']);
+    }
+
+    /**
+     * A Bancontact token is minted on the Bancontact credentials, for the Bancontact service only,
+     * and on its own rate limit budget.
+     */
+    public function testBancontactTokenUsesTheBancontactCredentials(): void
+    {
+        $tokenClient = $this->createMock(HostedFieldsTokenClient::class);
+        $tokenClient->expects($this->once())
+            ->method('fetchToken')
+            ->with('bc-client-id', 'bc-client-secret')
+            ->willReturn(['access_token' => 'bc-token', 'expires_in' => 600]);
+
+        $guard = $this->createGuardMock(true);
+        $guard->expects($this->once())->method('consumeRateLimit')->with('hostedfields_bancontact')->willReturn(true);
+
+        $this->buildInstance($guard, $tokenClient, null, Mrcash::CODE)->execute();
+
+        $this->assertFalse($this->capturedData['error']);
+        $this->assertSame('bc-token', $this->capturedData['data']['access_token']);
+        $this->assertSame([Mrcash::HOSTED_FIELDS_SERVICE], $this->capturedData['data']['issuers']);
+    }
+
+    /**
+     * No Bancontact token is minted while Bancontact Hosted Fields are off.
+     */
+    public function testBancontactTokenIsRefusedWhileHostedFieldsAreOff(): void
+    {
+        $tokenClient = $this->createMock(HostedFieldsTokenClient::class);
+        $tokenClient->expects($this->never())->method('fetchToken');
+
+        $this->buildInstance($this->createGuardMock(true), $tokenClient, null, Mrcash::CODE, [])->execute();
+
+        $this->assertSame(400, $this->capturedCode);
+        $this->assertTrue($this->capturedData['error']);
+    }
+
+    /**
      * A failed form-key check yields a JSON 403 response.
      */
     public function testCsrfValidationRejectsInvalidFormKey(): void
@@ -138,16 +191,23 @@ class GetTokenTest extends BaseTest
      * @param CheckoutTokenRequestGuard    $guard
      * @param HostedFieldsTokenClient|null $tokenClient
      * @param EncryptorInterface|null      $encryptor
+     * @param string|null                  $paymentMethod       The payment_method request parameter
+     * @param string[]                     $bancontactServices
      *
      * @return GetToken
      */
     private function buildInstance(
         CheckoutTokenRequestGuard $guard,
         ?HostedFieldsTokenClient $tokenClient = null,
-        ?EncryptorInterface $encryptor = null
+        ?EncryptorInterface $encryptor = null,
+        ?string $paymentMethod = null,
+        array $bancontactServices = [Mrcash::HOSTED_FIELDS_SERVICE]
     ): GetToken {
+        $request = $this->createMock(Http::class);
+        $request->method('getParam')->willReturnMap([[GetToken::PAYMENT_METHOD_PARAM, null, $paymentMethod]]);
+
         $context = $this->createMock(Context::class);
-        $context->method('getRequest')->willReturn($this->createMock(Http::class));
+        $context->method('getRequest')->willReturn($request);
 
         $storeManager = $this->createMock(StoreManagerInterface::class);
         $storeManager->method('getStore')->willReturn($this->createMock(StoreInterface::class));
@@ -157,10 +217,20 @@ class GetTokenTest extends BaseTest
         $config->method('getHostedFieldsClientSecret')->willReturn('enc-client-secret');
         $config->method('getSupportedServices')->willReturn(['Visa']);
 
+        $bancontactConfig = $this->createMock(Mrcash::class);
+        $bancontactConfig->method('getHostedFieldsClientId')->willReturn('enc-bc-client-id');
+        $bancontactConfig->method('getHostedFieldsClientSecret')->willReturn('enc-bc-client-secret');
+        $bancontactConfig->method('getSupportedServices')->willReturn($bancontactServices);
+
         if ($encryptor === null) {
             $encryptor = $this->createMock(EncryptorInterface::class);
             $encryptor->method('decrypt')->willReturnCallback(static function ($value) {
-                return ['enc-client-id' => 'client-id', 'enc-client-secret' => 'client-secret'][$value] ?? '';
+                return [
+                    'enc-client-id'        => 'client-id',
+                    'enc-client-secret'    => 'client-secret',
+                    'enc-bc-client-id'     => 'bc-client-id',
+                    'enc-bc-client-secret' => 'bc-client-secret',
+                ][$value] ?? '';
             });
         }
 
@@ -172,7 +242,8 @@ class GetTokenTest extends BaseTest
             $encryptor,
             $storeManager,
             $tokenClient ?? $this->createMock(HostedFieldsTokenClient::class),
-            $guard
+            $guard,
+            $bancontactConfig
         );
     }
 

@@ -23,12 +23,13 @@ use Magento\Framework\Data\Collection\AbstractDb;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Model\Context;
 use Magento\Framework\Model\ResourceModel\AbstractResource;
+use Magento\Framework\Phrase;
 use Magento\Framework\Registry;
 
 /**
  * Backend model for the "Enable Credit and Debit Cards (Hosted Fields)" field.
  *
- * Rejects saving the mode as Test or Live while the Hosted Fields Client ID or Client Secret is empty
+ * Rejects turning Hosted Fields on (mode Test or Live) while the Hosted Fields Client ID or Client Secret is empty
  * for the scope being saved. Masked (already saved) values and values inherited from a parent scope count as filled.
  */
 class HostedFieldsActive extends Value
@@ -76,19 +77,26 @@ class HostedFieldsActive extends Value
      */
     public function beforeSave()
     {
-        $mode = (int)$this->getValue();
-
-        if (in_array($mode, [Enablemode::ENABLE_TEST, Enablemode::ENABLE_LIVE], true)) {
+        // Off (and No, for a Yes/No setting) is stored as 0; Test, Live and Yes turn Hosted Fields on.
+        if ((int)$this->getValue() !== Enablemode::ENABLE_OFF) {
             foreach (self::CREDENTIAL_FIELDS as $field) {
                 if (!$this->isCredentialFilled($field)) {
-                    throw new LocalizedException(
-                        __('Enter the Buckaroo Hosted Fields Client ID and Client Secret before setting Credit and Debit Cards (Hosted Fields) to Test or Live.')
-                    );
+                    throw new LocalizedException($this->getMissingCredentialsMessage());
                 }
             }
         }
 
         return parent::beforeSave();
+    }
+
+    /**
+     * Error shown when Hosted Fields are turned on without credentials
+     *
+     * @return Phrase
+     */
+    protected function getMissingCredentialsMessage(): Phrase
+    {
+        return __('Enter the Buckaroo Hosted Fields Client ID and Client Secret before setting Credit and Debit Cards (Hosted Fields) to Test or Live.');
     }
 
     /**

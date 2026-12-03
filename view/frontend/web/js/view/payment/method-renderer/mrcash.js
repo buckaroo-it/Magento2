@@ -13,215 +13,447 @@
 /*global define*/
 define(
     [
+        'require',
         'jquery',
+        'ko',
+        'mage/url',
+        'mageUtils',
         'buckaroo/checkout/payment/default',
         'Magento_Checkout/js/model/payment/additional-validators',
         'Buckaroo_Magento2/js/action/place-order',
-        'ko',
-        'mageUtils',
-        'BuckarooClientSideEncryption'
+        'buckaroo/checkout/common',
+        'buckaroo/checkout/creditcards/error-gate'
     ],
     function (
+        require,
         $,
+        ko,
+        urlBuilder,
+        utils,
         Component,
         additionalValidators,
         placeOrderAction,
-        ko,
-        utils
+        checkoutCommon,
+        errorGate
     ) {
         'use strict';
 
-        /**
-         * Add validation methods
-         */
-        $.validator.addMethod('validateCardNumber', function (value) {
-                return BuckarooClientSideEncryption.V001.validateCardNumber(value.replace(/\s+/g, ''));
-        },
-            $.mage.__('Please enter a valid creditcard number.'));
-        $.validator.addMethod('validateCardHolderName', function (value) {
-                return BuckarooClientSideEncryption.V001.validateCardholderName(value);
-        },
-            $.mage.__('Please enter a valid card holder name.'));
-        $.validator.addMethod('bkValidateYear', function (value) {
-            if (value.length === 0) {
+        /** Choice the shopper makes when the QR code is offered next to the card */
+        var PAYMENT_MODE_CARD = 'card',
+            PAYMENT_MODE_QR = 'qr';
+
+        /** Checkout mode sent with the order; the server pays with the Hosted Fields session for "hosted_fields" */
+        var CHECKOUT_MODE_HOSTED_FIELDS = 'hosted_fields',
+            CHECKOUT_MODE_REDIRECT = 'redirect';
+
+        return Component.extend({
+            defaults: {
+                template: 'Buckaroo_Magento2/payment/buckaroo_magento2_mrcash',
+                paymentMode: PAYMENT_MODE_CARD,
+                hostedFieldsError: '',
+                isHostedFieldsValid: false
+            },
+
+            redirectAfterPlaceOrder: false,
+            sdkClient: null,
+            hostedFieldsErrorGate: null,
+            sessionId: null,
+            sessionExpiresAt: 0,
+            refreshTimer: null,
+
+            /**
+             * Incremented for every Hosted Fields session, so a session that is still starting when a newer one
+             * replaces it (re-render, Clear, refresh) never mounts its fields.
+             */
+            sessionCount: 0,
+
+            initObservable: function () {
+                this._super().observe(['paymentMode', 'hostedFieldsError', 'isHostedFieldsValid']);
+
+                this.usesHostedFields = ko.pureComputed(function () {
+                    return Boolean(this.buckaroo.hostedFields) && this.paymentMode() === PAYMENT_MODE_CARD;
+                }, this);
+
+                this.showHostedFields = ko.pureComputed(function () {
+                    return this.isChecked() === this.getCode() && this.usesHostedFields();
+                }, this);
+
+                this.canPlaceOrder = ko.pureComputed(function () {
+                    return this.isChecked() === this.getCode()
+                        && (!this.usesHostedFields() || this.isHostedFieldsValid());
+                }, this);
+
+                this.showHostedFields.subscribe(function (visible) {
+                    if (!visible) {
+                        this.stopHostedFieldsSession();
+                    }
+                }, this);
+
+                return this;
+            },
+
+            /**
+             * Called from afterRender once the Hosted Fields containers are in the DOM
+             */
+            initHostedFields: function () {
+                this.startHostedFieldsSession('');
+            },
+
+            /**
+             * Click handler of the Clear link
+             *
+             * @returns {boolean}
+             */
+            clearHostedFields: function () {
+                this.startHostedFieldsSession($.mage.__('Payment form has been cleared.'));
+
                 return false;
-            }
-                const parts = value.split("/");
-                return BuckarooClientSideEncryption.V001.validateYear(parts[1]);
-        },
-            $.mage.__('Enter a valid year number.'));
-        $.validator.addMethod('bkValidateMonth', function (value) {
-            if (value.length === 0) {
-                return false;
-            }
+            },
 
-                const parts = value.split("/");
-                return BuckarooClientSideEncryption.V001.validateMonth(parts[0]);
-        },
-            $.mage.__('Enter a valid month number.'));
+            /**
+             * Start a new Hosted Fields session, replacing the current one
+             *
+             * @param {string} message Shown above the fields once they are reset
+             */
+            async startHostedFieldsSession(message) {
+                var session = this.stopHostedFieldsSession();
 
-        return Component.extend(
-            {
-                defaults: {
-                    template: 'Buckaroo_Magento2/payment/buckaroo_magento2_mrcash',
-                    cardNumber      : '',
-                    cardHolderName  : null,
-                    expireDate      : '',
-                    clientSideMode  : 'cc',
-                    isMobileMode    : false,
-                    encryptedCardData : null
-                },
-                redirectAfterPlaceOrder: false,
+                this.hostedFieldsError(message);
 
-                initObservable: function () {
-                    /** Observed fields **/
-                    this._super().observe(
-                        [
-                            'cardNumber',
-                            'cardHolderName',
-                            'expireDate',
-                            'clientSideMode'
-                        ]
-                    );
-                    this.setTestParameters()
-                    this.isMobileMode = ko.computed(
-                        function () {
-                            return this.buckaroo.useClientSide && this.clientSideMode() == 'mobile';
-                        },
-                        this
-                    );
+                try {
+                    const token = await this.fetchToken();
+                    const sdk = await this.loadSdk();
 
-                    this.formatedCardNumber = ko.computed({
-                        read: function () {
-                            let cardNumber = this.cardNumber();
-                            if (cardNumber.length) {
-                                return this.cardNumber().match(new RegExp('.{1,4}', 'g')).join(" ");
-                            }
-                            return '';
-                        },
-                        write: function (value) {
-                            this.cardNumber(value.replace(/\s/g, ''));
-                        },
-                        owner: this
-                    });
-
-                    this.formatedExpirationDate = ko.computed({
-                        read: function () {
-                            let expireDate = this.expireDate();
-                            if (expireDate.length) {
-                                return expireDate.replace(
-                                    /^([1-9]\/|[2-9])$/g,
-                                    '0$1/' // 3 > 03/
-                                ).replace(
-                                    /^(0[1-9]|1[0-2])$/g,
-                                    '$1/' // 11 > 11/
-                                ).replace(
-                                    /^([0-1])([3-9])$/g,
-                                    '0$1/$2' // 13 > 01/3
-                                ).replace(
-                                    /^(0?[1-9]|1[0-2])([0-9]{2})$/g,
-                                    '$1/$2' // 141 > 01/41
-                                ).replace(
-                                    /^(0+\/|0+)$/g,
-                                    '0' // 0/ > 0 and 00 > 0
-                                ).replace(
-                                    /[^\d\/]|^[\/]*$/g,
-                                    '' // To allow only digits and `/`
-                                ).replace(
-                                    /\/\//g,
-                                    '/' // Prevent entering more than 1 `/`
-                                );
-                            }
-                            return '';
-                        },
-                        write: function (value) {
-                            this.expireDate(value);
-                        },
-                        owner: this
-                    });
-
-                    return this;
-                },
-
-                placeOrder: function (data, event) {
-                    var self = this,
-                    placeOrder;
-
-                    if (event) {
-                        event.preventDefault();
+                    if (session !== this.sessionCount) {
+                        return;
                     }
 
-                    if (this.validate() && additionalValidators.validate()) {
-                        this.isPlaceOrderActionAllowed(false);
-                        this.encryptCardData().then(function() {
-                            placeOrder = placeOrderAction(self.getData(), self.redirectAfterPlaceOrder, self.messageContainer);
+                    this.sessionExpiresAt = Date.now() + token.expires_in * 1000;
+                    this.refreshTimer = setTimeout(function () {
+                        this.startHostedFieldsSession(
+                            $.mage.__('We are refreshing the payment form, because the session has expired.')
+                        );
+                    }.bind(this), Math.max(token.expires_in * 1000 - 1000, 0));
 
-                            $.when(placeOrder).fail(
-                                function () {
-                                    self.isPlaceOrderActionAllowed(true);
-                                }
-                            ).done(self.afterPlaceOrder.bind(self));
-                        })
-                        return true;
-                    }
-                    return false;
-                },
-
-
-
-                getData: function () {
-                    return {
-                        "method":  this.item.method,
-                        "po_number": null,
-                        "additional_data": {
-                            "customer_encrypteddata" : this.encryptedCardData,
-                            "client_side_mode" : this.clientSideMode()
-                        }
-                    }
-                },
-
-                encryptCardData: function () {
-                    return new Promise(function (resolve) {
-                        const parts = this.expireDate().split("/");
-                        const month = parts[0];
-                        const year = parts[1];
-
-                        BuckarooClientSideEncryption.V001.encryptCardData(
-                            this.cardNumber(),
-                            year,
-                            month,
-                            '',
-                            this.cardHolderName(),
-                            function (encryptedCardData) {
-                                this.encryptedCardData = encryptedCardData;
-                                resolve()
-                            }.bind(this));
-                    }.bind(this))
-                },
-
-                afterPlaceOrder: function () {
-                    var response = window.checkoutConfig.payment.buckaroo.responseData;
-                    if (response.RequiredAction !== undefined && response.RequiredAction.RedirectURL !== undefined) {
-                        if (this.isMobileMode()) {
-                            utils.submit({
-                                url: this.buckaroo.redirecturl,
-                                data: response
-                            });
-                        } else {
-                            window.location.replace(response.RequiredAction.RedirectURL);
-                        }
-                    }
-                },
-
-                setTestParameters() {
-                        if (this.buckaroo.useClientSide && this.buckaroo.isTestMode) {
-                        this.cardNumber('67034200554565015')
-                        this.cardHolderName('Test Acceptation')
-                        this.expireDate('01/' + (new Date(new Date().setFullYear(new Date().getFullYear() + 1)).getFullYear().toString().substr(-2)))
+                    await this.mountHostedFields(sdk, token, session);
+                } catch (error) {
+                    if (session === this.sessionCount) {
+                        this.hostedFieldsError(
+                            $.mage.__('An error occurred, please try another payment method or try again later.')
+                        );
                     }
                 }
+            },
 
+            /**
+             * End the current Hosted Fields session and remove its fields
+             *
+             * @returns {number} Number of the session that may start next
+             */
+            stopHostedFieldsSession: function () {
+                clearTimeout(this.refreshTimer);
+                this.refreshTimer = null;
+                this.sdkClient = null;
+                this.sessionId = null;
+                this.isHostedFieldsValid(false);
+
+                if (this.hostedFieldsErrorGate) {
+                    this.hostedFieldsErrorGate.reset();
+                    this.hostedFieldsErrorGate = null;
+                }
+
+                $('#bc-name-wrapper, #bc-number-wrapper, #bc-expiry-wrapper').empty();
+
+                return ++this.sessionCount;
+            },
+
+            /**
+             * Request a Hosted Fields token for the Bancontact credentials
+             *
+             * @returns {Promise<{access_token: string, expires_in: number, issuers: string[]}>}
+             */
+            async fetchToken() {
+                const response = await $.ajax({
+                    url: urlBuilder.build('/buckaroo/credentialschecker/gettoken'),
+                    type: 'POST',
+                    headers: {'X-Requested-From': 'MagentoFrontend'},
+                    data: {
+                        form_key: checkoutCommon.getFormKey(),
+                        payment_method: this.getCode()
+                    }
+                });
+
+                if (response.error) {
+                    throw new Error(response.message);
+                }
+
+                return response.data;
+            },
+
+            /**
+             * Load the Hosted Fields SDK only when Bancontact Hosted Fields are shown
+             *
+             * @returns {Promise<Object>}
+             */
+            loadSdk: function () {
+                return new Promise(function (resolve, reject) {
+                    require(['BuckarooHostedFieldsSdk'], resolve, function (error) {
+                        // Let the next session (Clear, reselecting Bancontact) try to load it again
+                        (error.requireModules || []).forEach(function (module) {
+                            require.undef(module);
+                        });
+                        reject(error);
+                    });
+                });
+            },
+
+            /**
+             * Start the SDK session and mount the Bancontact fields (Bancontact cards have no CVC)
+             *
+             * @param {Object} sdk
+             * @param {Object} token
+             * @param {number} session
+             */
+            async mountHostedFields(sdk, token, session) {
+                const client = new sdk.HFClient(token.access_token);
+                const gate = errorGate.createErrorGate({
+                    errorElementIds: {
+                        cardHolderName: 'bc-name-error',
+                        cardNumber: 'bc-number-error',
+                        expiryDate: 'bc-expiry-error'
+                    },
+                    messages: this.getValidationMessages()
+                });
+                const styling = this.getHostedFieldsStyling();
+                const placeholders = this.buckaroo.placeholders || {};
+
+                client.setLanguage(document.documentElement.lang.split(/[-_]/)[0]);
+                client.setSupportedServices(token.issuers);
+
+                this.sdkClient = client;
+                this.hostedFieldsErrorGate = gate;
+
+                await client.startSession(function (event) {
+                    if (session !== this.sessionCount) {
+                        return;
+                    }
+
+                    client.handleValidation(event);
+                    gate.handle(event);
+                    this.isHostedFieldsValid(client.formIsValid());
+
+                    if (this.isHostedFieldsValid()) {
+                        this.hostedFieldsError('');
+                    }
+                }.bind(this));
+
+                if (session !== this.sessionCount) {
+                    return;
+                }
+
+                await Promise.all([
+                    client.mountCardHolderName('#bc-name-wrapper', {
+                        id: 'bcname',
+                        placeHolder: placeholders.cardholderName || 'John Doe',
+                        labelSelector: '#bc-name-label',
+                        baseStyling: styling
+                    }),
+                    client.mountCardNumber('#bc-number-wrapper', {
+                        id: 'bcnumber',
+                        placeHolder: placeholders.cardNumber || '6703 xxxx xxxx xxxx',
+                        labelSelector: '#bc-number-label',
+                        baseStyling: styling
+                    }),
+                    client.mountExpiryDate('#bc-expiry-wrapper', {
+                        id: 'bcexpiry',
+                        placeHolder: placeholders.expiryDate || 'MM / YY',
+                        labelSelector: '#bc-expiry-label',
+                        baseStyling: styling
+                    })
+                ]);
+            },
+
+            /**
+             * Field styling from the Bancontact Hosted Fields settings, with the Credit Card defaults
+             *
+             * @returns {Object}
+             */
+            getHostedFieldsStyling: function () {
+                const configured = this.buckaroo.styling || {};
+                const value = function (key, fallback) {
+                    return configured[key] ? configured[key] : fallback;
+                };
+                const styling = {
+                    fontSize: value('fontSize', '14px'),
+                    fontStyle: 'normal',
+                    fontWeight: 400,
+                    fontFamily: value('fontFamily', 'Open Sans, Helvetica Neue, Helvetica, Arial, sans-serif'),
+                    textAlign: 'left',
+                    textTransform: 'none',
+                    background: value('backgroundColor', '#fefefe'),
+                    color: value('textColor', '#333333'),
+                    placeholderColor: value('placeholderColor', '#888888'),
+                    borderRadius: value('borderRadius', '5px'),
+                    padding: '8px 10px',
+                    boxShadow: 'none',
+                    transition: 'border-color 0.2s ease, box-shadow 0.2s ease'
+                };
+
+                if (configured.borderColor) {
+                    styling.border = '1px solid ' + configured.borderColor;
+                }
+
+                return styling;
+            },
+
+            /**
+             * Validation texts, run through Magento's translations like the Credit Card Hosted Fields
+             *
+             * @returns {Object}
+             */
+            getValidationMessages: function () {
+                const requiredMessage = $.mage.__('This is a required field.');
+
+                return {
+                    cardHolderName: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid cardholder name.')
+                    },
+                    cardNumber: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid card number.')
+                    },
+                    expiryDate: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid expiry date.')
+                    }
+                };
+            },
+
+            /**
+             * @inheritdoc
+             */
+            placeOrder: function (data, event) {
+                if (event) {
+                    event.preventDefault();
+                }
+
+                if (!this.isPlaceOrderActionAllowed() || !this.validate() || !additionalValidators.validate()) {
+                    return false;
+                }
+
+                if (this.usesHostedFields()) {
+                    this.payWithHostedFields();
+                } else {
+                    this.submitOrder(false);
+                }
+
+                return true;
+            },
+
+            /**
+             * Submit the Hosted Fields session, then place the order with it
+             */
+            async payWithHostedFields() {
+                const client = this.sdkClient;
+
+                if (this.hostedFieldsErrorGate) {
+                    this.hostedFieldsErrorGate.showAll();
+                }
+
+                if (!client || !this.isHostedFieldsValid()) {
+                    return;
+                }
+
+                if (Date.now() > this.sessionExpiresAt) {
+                    this.startHostedFieldsSession($.mage.__('Session expired, please try again.'));
+                    return;
+                }
+
+                this.isPlaceOrderActionAllowed(false);
+
+                try {
+                    this.sessionId = await client.submitSession();
+                } catch (error) {
+                    this.sessionId = null;
+                }
+
+                if (client !== this.sdkClient) {
+                    // The session was replaced (refresh, Clear) while it was being submitted
+                    this.isPlaceOrderActionAllowed(true);
+                    return;
+                }
+
+                if (!this.sessionId) {
+                    this.isPlaceOrderActionAllowed(true);
+                    this.startHostedFieldsSession($.mage.__('Payment processing failed. Please try again.'));
+                    return;
+                }
+
+                this.submitOrder(true);
+            },
+
+            /**
+             * Place the order
+             *
+             * @param {boolean} redirectOnSuccess Go to the success page when Buckaroo needs no redirect
+             */
+            submitOrder: function (redirectOnSuccess) {
+                this.isPlaceOrderActionAllowed(false);
+
+                $.when(placeOrderAction(this.getData(), redirectOnSuccess, this.messageContainer))
+                    .fail(function () {
+                        this.isPlaceOrderActionAllowed(true);
+
+                        // A Hosted Fields session can only be paid once
+                        if (this.usesHostedFields()) {
+                            this.startHostedFieldsSession('');
+                        }
+                    }.bind(this))
+                    .done(this.afterPlaceOrder.bind(this));
+            },
+
+            /**
+             * Show the QR code page for a QR code payment; card payments are redirected by the place order action
+             */
+            afterPlaceOrder: function () {
+                var response = window.checkoutConfig.payment.buckaroo.responseData;
+
+                if (this.paymentMode() === PAYMENT_MODE_QR && response.RequiredAction !== undefined) {
+                    utils.submit({
+                        url: this.buckaroo.redirecturl,
+                        data: response
+                    });
+                }
+            },
+
+            /**
+             * @inheritdoc
+             */
+            getData: function () {
+                var additionalData = {client_side_mode: this.getCheckoutMode()};
+
+                if (additionalData.client_side_mode === CHECKOUT_MODE_HOSTED_FIELDS) {
+                    additionalData.customer_encrypteddata = this.sessionId;
+                }
+
+                return {
+                    method: this.item.method,
+                    po_number: null,
+                    additional_data: additionalData
+                };
+            },
+
+            /**
+             * @returns {string}
+             */
+            getCheckoutMode: function () {
+                if (this.buckaroo.qrCode && this.paymentMode() === PAYMENT_MODE_QR) {
+                    return PAYMENT_MODE_QR;
+                }
+
+                return this.usesHostedFields() ? CHECKOUT_MODE_HOSTED_FIELDS : CHECKOUT_MODE_REDIRECT;
             }
-        );
+        });
     }
 );

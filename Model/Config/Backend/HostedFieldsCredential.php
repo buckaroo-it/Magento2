@@ -24,18 +24,22 @@ use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Model\Context;
 use Magento\Framework\Model\ResourceModel\AbstractResource;
+use Magento\Framework\Phrase;
 use Magento\Framework\Registry;
 
 /**
  * Backend model for the Hosted Fields Client ID and Client Secret fields.
  *
- * Rejects saving a credential as empty on a scope where the "Enable Credit and Debit Cards (Hosted Fields)" mode
- * is inherited from a parent scope as Test or Live. When the mode is saved on the same scope,
- * HostedFieldsActive validates the credentials instead.
+ * Rejects saving a credential as empty on a scope that inherits Hosted Fields as on from a parent scope: the
+ * "Enable Credit and Debit Cards (Hosted Fields)" mode as Test or Live, or the setting a subclass names in ACTIVE_FIELD.
+ * When that setting is saved on the same scope, HostedFieldsActive validates the credentials instead.
  */
 class HostedFieldsCredential extends Encrypted
 {
-    private const ACTIVE_FIELD = 'active';
+    /**
+     * Setting in the same group that turns Hosted Fields on
+     */
+    protected const ACTIVE_FIELD = 'active';
 
     /**
      * @var HostedFieldsScopeConfig
@@ -87,16 +91,24 @@ class HostedFieldsCredential extends Encrypted
     public function beforeSave()
     {
         if (!$this->hostedFieldsConfig->hasValue($this->getValue()) && $this->isInheritedModeEnabled()) {
-            throw new LocalizedException(
-                __('Enter the Buckaroo Hosted Fields Client ID and Client Secret, or let them inherit from the parent scope, while Credit and Debit Cards (Hosted Fields) is set to Test or Live for this scope.')
-            );
+            throw new LocalizedException($this->getMissingCredentialMessage());
         }
 
         parent::beforeSave();
     }
 
     /**
-     * Whether the mode this scope inherits, or runs with when saved outside the form, is Test or Live
+     * Error shown when a credential is emptied while the inherited Hosted Fields setting is on
+     *
+     * @return Phrase
+     */
+    protected function getMissingCredentialMessage(): Phrase
+    {
+        return __('Enter the Buckaroo Hosted Fields Client ID and Client Secret, or let them inherit from the parent scope, while Credit and Debit Cards (Hosted Fields) is set to Test or Live for this scope.');
+    }
+
+    /**
+     * Whether the Hosted Fields setting this scope inherits, or runs with when saved outside the form, is on
      *
      * @return bool
      */
@@ -104,28 +116,29 @@ class HostedFieldsCredential extends Encrypted
     {
         $fieldsetData = $this->getData('fieldset_data');
 
-        if (is_array($fieldsetData) && array_key_exists(self::ACTIVE_FIELD, $fieldsetData)) {
+        if (is_array($fieldsetData) && array_key_exists(static::ACTIVE_FIELD, $fieldsetData)) {
             // The mode is saved on this scope, so HostedFieldsActive validates the credentials.
-            if ($fieldsetData[self::ACTIVE_FIELD] !== null) {
+            if ($fieldsetData[static::ACTIVE_FIELD] !== null) {
                 return false;
             }
 
             // "Use Default / Use Website" is checked for the mode: it inherits from the parent scope.
             $mode = $this->hostedFieldsConfig->getParentScopeValue(
-                self::ACTIVE_FIELD,
+                static::ACTIVE_FIELD,
                 $this->getScope(),
                 (int)$this->getScopeId()
             );
         } else {
             // Not part of the submitted form (e.g. saved from CLI): use the mode this scope resolves to.
             $mode = $this->hostedFieldsConfig->getScopeValue(
-                self::ACTIVE_FIELD,
+                static::ACTIVE_FIELD,
                 $this->getScope(),
                 $this->getScopeCode(),
                 $this->getScopeId()
             );
         }
 
-        return in_array((int)$mode, [Enablemode::ENABLE_TEST, Enablemode::ENABLE_LIVE], true);
+        // Off (and No, for a Yes/No setting) is stored as 0; Test, Live and Yes turn Hosted Fields on.
+        return (int)$mode !== Enablemode::ENABLE_OFF;
     }
 }

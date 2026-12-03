@@ -14,6 +14,7 @@
  *
  * Covers when the Hosted Fields Client ID and Client Secret are required in the admin form: the mode is
  * selected as Test or Live on the scope being edited, or inherited as Test or Live from a parent scope.
+ * Bancontact has its own credentials, required while its "Hosted Fields" setting is Yes.
  *
  * Run with:  npx jest --config view/adminhtml/web/js/system/config/__tests__/jest.config.js
  */
@@ -21,12 +22,21 @@
 'use strict';
 
 const RULE = 'buckaroo-required-if-hosted-fields-active';
-const PREFIX = 'payment_us_buckaroo_magento2_payment_section_buckaroo_magento2_creditcards_';
+const CREDIT_CARDS = {
+    prefix: 'payment_us_buckaroo_magento2_payment_section_buckaroo_magento2_creditcards_',
+    toggle: 'active'
+};
+const BANCONTACT = {
+    prefix: 'payment_us_buckaroo_magento2_payment_section_buckaroo_magento2_mrcash_buckaroo_magento2_default_',
+    toggle: 'hosted_fields'
+};
 const CREDENTIALS = ['hosted_fields_client_id', 'hosted_fields_client_secret'];
 
 let elements;
 let rules;
 let init;
+let PREFIX;
+let TOGGLE;
 
 /**
  * Minimal stand-in for the DOM elements the module reads
@@ -110,15 +120,18 @@ function createJquery() {
  * Build the config form rows and load the module the way RequireJS would
  *
  * @param {{mode: string, modeInherited?: boolean, credentialsInherited?: boolean}} form
+ * @param {{prefix: string, toggle: string}} [method] Payment method group the credentials belong to
  */
-function loadForm(form) {
+function loadForm(form, method = CREDIT_CARDS) {
     elements = {};
     rules = {};
+    PREFIX = method.prefix;
+    TOGGLE = method.toggle;
 
     const add = (el) => { elements[el.id] = el; };
 
-    add(element(PREFIX + 'active', { tagName: 'SELECT', value: form.mode, disabled: !!form.modeInherited }));
-    add(element(PREFIX + 'active_inherit', { checked: !!form.modeInherited }));
+    add(element(PREFIX + TOGGLE, { tagName: 'SELECT', value: form.mode, disabled: !!form.modeInherited }));
+    add(element(PREFIX + TOGGLE + '_inherit', { checked: !!form.modeInherited }));
     CREDENTIALS.forEach((field) => {
         add(element(PREFIX + field, { disabled: !!form.credentialsInherited }));
         add(element('row_' + PREFIX + field));
@@ -151,11 +164,11 @@ function isMarkedRequired(field) {
  * @param {boolean} inherited
  */
 function toggleModeInherit(inherited) {
-    const select = elements[PREFIX + 'active'];
+    const select = elements[PREFIX + TOGGLE];
 
-    elements[PREFIX + 'active_inherit'].checked = inherited;
+    elements[PREFIX + TOGGLE + '_inherit'].checked = inherited;
     select.disabled = inherited;
-    elements[PREFIX + 'active_inherit'].handlers.change();
+    elements[PREFIX + TOGGLE + '_inherit'].handlers.change();
 }
 
 afterEach(() => {
@@ -246,5 +259,42 @@ describe('mode inherited from a parent scope', () => {
 
         expect(isMarkedRequired('hosted_fields_client_id')).toBe(false);
         expect(isValid('')).toBe(true);
+    });
+});
+
+describe('Bancontact Hosted Fields setting', () => {
+    test('Yes makes empty Bancontact credentials invalid and marks them required', () => {
+        loadForm({ mode: '1' }, BANCONTACT);
+
+        CREDENTIALS.forEach((field) => {
+            expect(isValid('', field)).toBe(false);
+            expect(isMarkedRequired(field)).toBe(true);
+        });
+    });
+
+    test('No leaves empty Bancontact credentials valid and not required', () => {
+        loadForm({ mode: '0' }, BANCONTACT);
+
+        CREDENTIALS.forEach((field) => {
+            expect(isValid('', field)).toBe(true);
+            expect(isMarkedRequired(field)).toBe(false);
+        });
+    });
+
+    test('switching to Yes marks the Bancontact credentials required', () => {
+        loadForm({ mode: '0' }, BANCONTACT);
+
+        elements[PREFIX + TOGGLE].value = '1';
+        elements[PREFIX + TOGGLE].handlers.change();
+
+        expect(isMarkedRequired('hosted_fields_client_secret')).toBe(true);
+        expect(isValid('', 'hosted_fields_client_secret')).toBe(false);
+    });
+
+    test('inherited Yes makes empty overridden Bancontact credentials invalid', () => {
+        loadForm({ mode: '1', modeInherited: true }, BANCONTACT);
+
+        expect(isValid('')).toBe(false);
+        expect(isMarkedRequired('hosted_fields_client_id')).toBe(true);
     });
 });
