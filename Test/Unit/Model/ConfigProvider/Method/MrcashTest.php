@@ -20,7 +20,6 @@ use Magento\Store\Model\ScopeInterface;
 use Buckaroo\Magento2\Helper\PaymentFee;
 use Buckaroo\Magento2\Test\BaseTest;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\Mrcash;
-use Buckaroo\Magento2\Model\ConfigProvider\Method\Creditcards;
 use \Magento\Framework\App\Config\ScopeConfigInterface;
 
 class MrcashTest extends BaseTest
@@ -196,97 +195,39 @@ class MrcashTest extends BaseTest
     }
 
     /**
-     * @param int  $setting
-     * @param bool $hasCredentials
-     * @param bool $expected
+     * @param array $values
+     * @param bool  $expected
      */
     #[DataProvider('hostedFieldsEnabledProvider')]
-    public function testHostedFieldsNeedTheSettingAndCredentials(int $setting, bool $hasCredentials, bool $expected)
+    public function testHostedFieldsNeedTheSettingAndBothCredentials(array $values, bool $expected)
     {
-        $instance = $this->createCredentialsInstance(
-            ['hosted_fields' => $setting],
-            $hasCredentials ? ['enc-cc-id', 'enc-cc-secret'] : [null, null]
-        );
-
-        $this->assertSame($expected, $instance->isHostedFieldsEnabled(3));
+        $this->assertSame($expected, $this->createSettingsInstance($values, 3)->isHostedFieldsEnabled(3));
     }
 
     public static function hostedFieldsEnabledProvider(): array
     {
+        $credentials = ['hosted_fields_client_id' => 'enc-id', 'hosted_fields_client_secret' => 'enc-secret'];
+
         return [
-            'enabled with credentials'    => [1, true, true],
-            'enabled without credentials' => [1, false, false],
-            'disabled'                    => [0, true, false],
+            'enabled with credentials' => [['hosted_fields' => 1] + $credentials, true],
+            'enabled without id'       => [['hosted_fields' => 1, 'hosted_fields_client_secret' => 'enc-secret'], false],
+            'enabled without secret'   => [['hosted_fields' => 1, 'hosted_fields_client_id' => 'enc-id'], false],
+            'disabled'                 => [['hosted_fields' => 0] + $credentials, false],
         ];
     }
 
-    /**
-     * Bancontact's own pair when complete, otherwise the complete Credit and Debit Card pair; never a mix.
-     *
-     * @param array      $own
-     * @param array      $creditcards
-     * @param array|null $expected
-     */
-    #[DataProvider('credentialsProvider')]
-    public function testHostedFieldsCredentialsFallBackToTheCreditCardOnes(array $own, array $creditcards, ?array $expected)
+    public function testHostedFieldsCredentialsAreBancontactsOwn()
     {
-        $instance = $this->createCredentialsInstance($own, $creditcards);
+        $instance = $this->createSettingsInstance(
+            ['hosted_fields_client_id' => 'enc-id', 'hosted_fields_client_secret' => 'enc-secret'],
+            3
+        );
 
-        $this->assertSame($expected, $instance->getHostedFieldsCredentials(3));
-    }
-
-    public static function credentialsProvider(): array
-    {
-        $ownPair = ['hosted_fields_client_id' => 'enc-bc-id', 'hosted_fields_client_secret' => 'enc-bc-secret'];
-        $ccPair = ['enc-cc-id', 'enc-cc-secret'];
-
-        return [
-            'own pair' => [$ownPair, $ccPair, ['client_id' => 'enc-bc-id', 'client_secret' => 'enc-bc-secret']],
-            'own pair without credit cards' => [
-                $ownPair, [null, null], ['client_id' => 'enc-bc-id', 'client_secret' => 'enc-bc-secret']
-            ],
-            'none of its own' => [[], $ccPair, ['client_id' => 'enc-cc-id', 'client_secret' => 'enc-cc-secret']],
-            'only own id' => [
-                ['hosted_fields_client_id' => 'enc-bc-id'], $ccPair,
-                ['client_id' => 'enc-cc-id', 'client_secret' => 'enc-cc-secret']
-            ],
-            'only own secret' => [
-                ['hosted_fields_client_secret' => 'enc-bc-secret'], $ccPair,
-                ['client_id' => 'enc-cc-id', 'client_secret' => 'enc-cc-secret']
-            ],
-            'incomplete credit cards' => [[], ['enc-cc-id', ''], null],
-            'nothing'                 => [[], [null, null], null],
-        ];
-    }
-
-    /**
-     * Bancontact config read for store 3, and Credit and Debit Card credentials for that store.
-     *
-     * @param array $mrcashValues  Bancontact fields => value
-     * @param array $creditcards   [client id, client secret]
-     *
-     * @return Mrcash
-     */
-    private function createCredentialsInstance(array $mrcashValues, array $creditcards): Mrcash
-    {
-        $map = [];
-        foreach (['hosted_fields', 'hosted_fields_client_id', 'hosted_fields_client_secret'] as $field) {
-            $map[] = [
-                $this->getPaymentMethodConfigPath(Mrcash::CODE, $field),
-                ScopeInterface::SCOPE_STORE,
-                3,
-                $mrcashValues[$field] ?? ($field === 'hosted_fields' ? 1 : null)
-            ];
-        }
-
-        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
-        $scopeConfigMock->method('getValue')->willReturnMap($map);
-
-        $creditcardsMock = $this->createMock(Creditcards::class);
-        $creditcardsMock->method('getHostedFieldsClientId')->with(3)->willReturn($creditcards[0]);
-        $creditcardsMock->method('getHostedFieldsClientSecret')->with(3)->willReturn($creditcards[1]);
-
-        return $this->getInstance(['scopeConfig' => $scopeConfigMock, 'creditcardsConfig' => $creditcardsMock]);
+        $this->assertSame(
+            ['client_id' => 'enc-id', 'client_secret' => 'enc-secret'],
+            $instance->getHostedFieldsCredentials(3)
+        );
+        $this->assertNull($this->createSettingsInstance([], 3)->getHostedFieldsCredentials(3));
     }
 
     /**
@@ -296,19 +237,7 @@ class MrcashTest extends BaseTest
     #[DataProvider('qrCodeProvider')]
     public function testQrCodeFollowsItsSetting(int $setting, bool $expected)
     {
-        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
-        $scopeConfigMock->method('getValue')->willReturnMap([
-            [
-                $this->getPaymentMethodConfigPath(Mrcash::CODE, Mrcash::XPATH_MRCASH_QR_CODE),
-                ScopeInterface::SCOPE_STORE,
-                2,
-                $setting
-            ],
-        ]);
-
-        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
-
-        $this->assertSame($expected, $instance->isQrCodeEnabled(2));
+        $this->assertSame($expected, $this->createSettingsInstance(['qr_code' => $setting], 2)->isQrCodeEnabled(2));
     }
 
     public static function qrCodeProvider(): array
@@ -319,48 +248,131 @@ class MrcashTest extends BaseTest
         ];
     }
 
-    /**
-     * With Hosted Fields on, the checkout gets the Credit and Debit Card placeholders and styling,
-     * except for the card number: that one shows a Bancontact card number.
-     */
-    public function testHostedFieldsConfigSharesTheCardSettings()
+    public function testPlaceholdersAndStylingAreBancontactsOwnSettings()
     {
-        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
-        $scopeConfigMock->method('getValue')->willReturnMap([
-            [$this->getPaymentMethodConfigPath(Mrcash::CODE, AbstractConfigProvider::ACTIVE), ScopeInterface::SCOPE_STORE, null, 1],
-            [$this->getPaymentMethodConfigPath(Mrcash::CODE, Mrcash::XPATH_MRCASH_HOSTED_FIELDS), ScopeInterface::SCOPE_STORE, null, 1],
-            [$this->getPaymentMethodConfigPath(Mrcash::CODE, Mrcash::XPATH_MRCASH_QR_CODE), ScopeInterface::SCOPE_STORE, null, 1],
-        ]);
+        $instance = $this->createSettingsInstance([
+            'placeholder_cardholder_name' => 'Name',
+            'placeholder_card_number'     => '6703 0000',
+            'placeholder_expiry_date'     => 'MM/YY',
+            'field_text_color'            => '#010101',
+            'field_background_color'      => '__EMPTY__',
+            'field_border_color'          => '__EMPTY__',
+            'field_placeholder_color'     => '#030303',
+            'field_font_size'             => '16px',
+            'field_font_family'           => 'Arial',
+            'field_border_radius'         => '3px',
+        ], 4);
 
-        $styling = ['textColor' => '#111111', 'borderRadius' => '2px'];
-        $creditcards = $this->createMock(Creditcards::class);
-        $creditcards->method('getHostedFieldsClientId')->willReturn('enc-cc-id');
-        $creditcards->method('getHostedFieldsClientSecret')->willReturn('enc-cc-secret');
-        $creditcards->method('getHostedFieldsStyling')->willReturn($styling);
-        $creditcards->method('getPlaceholderCardholderName')->willReturn('Name');
-        $creditcards->method('getPlaceholderExpiryDate')->willReturn('MM/YY');
+        $this->assertSame(
+            ['cardholderName' => 'Name', 'cardNumber' => '6703 0000', 'expiryDate' => 'MM/YY'],
+            $instance->getHostedFieldsPlaceholders(4)
+        );
+        $this->assertSame(
+            [
+                'textColor'        => '#010101',
+                'backgroundColor'  => 'transparent',
+                'borderColor'      => '',
+                'placeholderColor' => '#030303',
+                'fontSize'         => '16px',
+                'fontFamily'       => 'Arial',
+                'borderRadius'     => '3px',
+            ],
+            $instance->getHostedFieldsStyling(4)
+        );
+    }
 
+    public function testEmptyPlaceholdersAndStylingFallBackToTheDefaults()
+    {
+        $instance = $this->createSettingsInstance(['field_border_color' => '#020202'], 4);
+
+        $this->assertSame(
+            ['cardholderName' => 'John Doe', 'cardNumber' => '6703 xxxx xxxx xxxx', 'expiryDate' => 'MM / YY'],
+            $instance->getHostedFieldsPlaceholders(4)
+        );
+        $this->assertSame(
+            [
+                'textColor'        => '#333333',
+                'backgroundColor'  => '#fefefe',
+                'borderColor'      => '#020202',
+                'placeholderColor' => '#888888',
+                'fontSize'         => '14px',
+                'fontFamily'       => 'Open Sans, Helvetica Neue, Helvetica, Arial, sans-serif',
+                'borderRadius'     => '5px',
+            ],
+            $instance->getHostedFieldsStyling(4)
+        );
+    }
+
+    public function testCheckoutConfigCarriesTheHostedFieldsSettingsOnlyWhenEnabled()
+    {
+        $settings = [
+            'active'                      => 1,
+            'hosted_fields'               => 1,
+            'hosted_fields_client_id'     => 'enc-id',
+            'hosted_fields_client_secret' => 'enc-secret',
+            'qr_code'                     => 1,
+            'placeholder_card_number'     => '6703 0000',
+            'field_text_color'            => '#010101',
+        ];
+
+        $config = $this->checkoutConfig($settings);
+        $this->assertTrue($config['useHostedFields']);
+        $this->assertTrue($config['useQrCode']);
+        $this->assertSame('6703 0000', $config['placeholders']['cardNumber']);
+        $this->assertSame('#010101', $config['styling']['textColor']);
+        $this->assertArrayNotHasKey('hosted_fields_client_id', $config);
+
+        $config = $this->checkoutConfig(['hosted_fields' => 0] + $settings);
+        $this->assertFalse($config['useHostedFields']);
+        $this->assertArrayNotHasKey('placeholders', $config);
+        $this->assertArrayNotHasKey('styling', $config);
+    }
+
+    /**
+     * @param array $settings
+     *
+     * @return array
+     */
+    private function checkoutConfig(array $settings): array
+    {
         $urlBuilderMock = $this->createMock(\Magento\Framework\UrlInterface::class);
         $urlBuilderMock->method('getUrl')->willReturn('https://shop.test/buckaroo/mrcash/pay/');
         $formKeyMock = $this->createMock(\Magento\Framework\Data\Form\FormKey::class);
         $formKeyMock->method('getFormKey')->willReturn('key');
 
-        $instance = $this->getInstance([
-            'scopeConfig' => $scopeConfigMock,
-            'creditcardsConfig' => $creditcards,
-            'urlBuilder' => $urlBuilderMock,
-            'formKey' => $formKeyMock,
+        $instance = $this->createSettingsInstance($settings, null, [
+            'urlBuilder'       => $urlBuilderMock,
+            'formKey'          => $formKeyMock,
             'paymentFeeHelper' => $this->getFakeMock(PaymentFee::class)->getMock(),
         ]);
 
-        $config = $instance->getConfig()['payment']['buckaroo']['buckaroo_magento2_mrcash'];
+        return $instance->getConfig()['payment']['buckaroo']['buckaroo_magento2_mrcash'];
+    }
 
-        $this->assertTrue($config['useHostedFields']);
-        $this->assertTrue($config['useQrCode']);
-        $this->assertSame($styling, $config['styling']);
-        $this->assertSame(
-            ['cardholderName' => 'Name', 'cardNumber' => '6703 xxxx xxxx xxxx', 'expiryDate' => 'MM/YY'],
-            $config['placeholders']
+    /**
+     * Bancontact settings read for one store; every other setting is empty.
+     *
+     * @param array    $values   field => value
+     * @param int|null $store
+     * @param array    $args     more constructor arguments
+     *
+     * @return Mrcash
+     */
+    private function createSettingsInstance(array $values, ?int $store, array $args = []): Mrcash
+    {
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->method('getValue')->willReturnCallback(
+            function (...$args) use ($values, $store) {
+                [$path, , $scopeCode] = $args + [null, null, null];
+                $prefix = 'payment/' . Mrcash::CODE . '/';
+                if ($scopeCode !== $store || strpos((string)$path, $prefix) !== 0) {
+                    return null;
+                }
+
+                return $values[substr($path, strlen($prefix))] ?? null;
+            }
         );
+
+        return $this->getInstance(['scopeConfig' => $scopeConfigMock] + $args);
     }
 }

@@ -78,26 +78,30 @@
 
             <field id="hosted_fields" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Hosted Fields</label>
-                <comment><![CDATA[Let customers enter their Bancontact card details in the checkout through Buckaroo Hosted Fields. The fields use the placeholders and styling of Credit and Debit Cards (Hosted Fields). When disabled, customers are redirected to Buckaroo.]]></comment>
+                <comment><![CDATA[Let customers enter their Bancontact card details in the checkout through Buckaroo Hosted Fields. When disabled, customers are redirected to Buckaroo.]]></comment>
                 <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                <backend_model>Buckaroo\Magento2\Model\Config\Backend\BancontactHostedFields</backend_model>
                 <config_path>payment/buckaroo_magento2_mrcash/hosted_fields</config_path>
             </field>
 
             <field id="hosted_fields_client_id" translate="label comment tooltip" type="obscure" sortOrder="12" showInDefault="1" showInWebsite="1" showInStore="1">
-                <label>Hosted Fields Client ID</label>
-                <comment><![CDATA[Your Buckaroo Hosted Fields Client ID, from the Buckaroo Plaza at → Settings → <a href="https://plaza.buckaroo.nl/Configuration/TokenApi/Applications" target="_blank">Token registration</a>. Leave the Client ID and Client Secret empty to use the ones of Credit and Debit Cards (Hosted Fields).]]></comment>
-                <tooltip>Without a Client ID and Client Secret, here or under Credit and Debit Cards, customers are redirected to Buckaroo to pay with Bancontact.</tooltip>
+                <label>Buckaroo Hosted Fields Client ID:</label>
+                <comment><![CDATA[Enter your Buckaroo Hosted Fields Client ID, obtainable from the Buckaroo Plaza at → Settings → <a href="https://plaza.buckaroo.nl/Configuration/TokenApi/Applications" target="_blank">Token registration</a>.]]></comment>
+                <tooltip>Please enter your Buckaroo Hosted Fields Client ID.</tooltip>
                 <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                <validate>required-entry</validate>
                 <config_path>payment/buckaroo_magento2_mrcash/hosted_fields_client_id</config_path>
                 <depends>
                     <field id="hosted_fields">1</field>
                 </depends>
             </field>
 
-            <field id="hosted_fields_client_secret" translate="label comment" type="obscure" sortOrder="14" showInDefault="1" showInWebsite="1" showInStore="1">
-                <label>Hosted Fields Client Secret</label>
-                <comment><![CDATA[Your Buckaroo Hosted Fields Client Secret, from the same Token registration as the Client ID.]]></comment>
+            <field id="hosted_fields_client_secret" translate="label comment tooltip" type="obscure" sortOrder="14" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Buckaroo Hosted Fields Client Secret:</label>
+                <comment><![CDATA[Enter your Buckaroo Hosted Fields Client Secret, obtainable from the Buckaroo Plaza at → Settings → <a href="https://plaza.buckaroo.nl/Configuration/TokenApi/Applications" target="_blank">Token registration</a>.]]></comment>
+                <tooltip>Please enter your Buckaroo Hosted Fields Client Secret.</tooltip>
                 <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                <validate>required-entry</validate>
                 <config_path>payment/buckaroo_magento2_mrcash/hosted_fields_client_secret</config_path>
                 <depends>
                     <field id="hosted_fields">1</field>
@@ -112,7 +116,79 @@
             </field>
         </group>
 
-        <group id="buckaroo_magento2_advanced" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
+        <group id="buckaroo_magento2_hosted_fields_placeholders" translate="label" type="text" sortOrder="45" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>Hosted Fields Placeholder Configuration</label>
+
+            <field id="placeholder_cardholder_name" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Cardholder Name Placeholder</label>
+                <comment><![CDATA[Customize the placeholder text for the cardholder name field.]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/placeholder_cardholder_name</config_path>
+            </field>
+
+            <field id="placeholder_card_number" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Card Number Placeholder</label>
+                <comment><![CDATA[Customize the placeholder text for the card number field.]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/placeholder_card_number</config_path>
+            </field>
+
+            <field id="placeholder_expiry_date" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Expiry Date Placeholder</label>
+                <comment><![CDATA[Customize the placeholder text for the expiry date field.]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/placeholder_expiry_date</config_path>
+            </field>
+        </group>
+
+        <group id="buckaroo_magento2_hosted_fields_styling" translate="label" type="text" sortOrder="46" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>Hosted Fields Styling Configuration</label>
+
+            <field id="field_text_color" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Input Field Text Color</label>
+                <comment><![CDATA[Color for the text typed inside Bancontact card input fields. This is different from the payment method description color above.]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/field_text_color</config_path>
+                <frontend_model>Buckaroo\Magento2\Block\Config\Form\Field\ColorPicker</frontend_model>
+            </field>
+
+            <field id="field_background_color" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Background Color</label>
+                <comment><![CDATA[Background color for hosted fields. Use "Use no color" for a transparent background.]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/field_background_color</config_path>
+                <frontend_model>Buckaroo\Magento2\Block\Config\Form\Field\OptionalBackgroundColorPicker</frontend_model>
+            </field>
+
+            <field id="field_border_color" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Border Color</label>
+                <comment><![CDATA[Border color for hosted fields. Use "Use no border" to remove the border entirely.]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/field_border_color</config_path>
+                <frontend_model>Buckaroo\Magento2\Block\Config\Form\Field\OptionalColorPicker</frontend_model>
+            </field>
+
+            <field id="field_placeholder_color" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Placeholder Color</label>
+                <comment><![CDATA[Color for placeholder text in hosted fields.]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/field_placeholder_color</config_path>
+                <frontend_model>Buckaroo\Magento2\Block\Config\Form\Field\ColorPicker</frontend_model>
+            </field>
+
+            <field id="field_font_size" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Font Size</label>
+                <comment><![CDATA[Font size for hosted fields (e.g., "14px", "16px").]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/field_font_size</config_path>
+            </field>
+
+            <field id="field_font_family" translate="label comment" type="text" sortOrder="60" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Font Family</label>
+                <comment><![CDATA[Font family for hosted fields.]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/field_font_family</config_path>
+            </field>
+
+            <field id="field_border_radius" translate="label comment" type="text" sortOrder="70" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Border Radius</label>
+                <comment><![CDATA[Border radius for hosted fields (e.g., "5px", "10px").]]></comment>
+                <config_path>payment/buckaroo_magento2_mrcash/field_border_radius</config_path>
+            </field>
+        </group>
+
+        <group id="buckaroo_magento2_advanced" translate="label" type="text" sortOrder="50" showInDefault="1" showInWebsite="1" showInStore="1">
             <label>Advanced Configuration</label>
 
             <field id="order_email" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">

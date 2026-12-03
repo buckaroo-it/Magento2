@@ -31,6 +31,13 @@ class HostedFieldsScopeConfig
     private ScopeConfigInterface $scopeConfig;
 
     /**
+     * Config path of the payment method the Hosted Fields settings belong to
+     *
+     * @var string
+     */
+    private string $configPathPrefix;
+
+    /**
      * @var StoreManagerInterface
      */
     private StoreManagerInterface $storeManager;
@@ -38,13 +45,16 @@ class HostedFieldsScopeConfig
     /**
      * @param ScopeConfigInterface  $scopeConfig
      * @param StoreManagerInterface $storeManager
+     * @param string                $configPathPrefix
      */
     public function __construct(
         ScopeConfigInterface $scopeConfig,
-        StoreManagerInterface $storeManager
+        StoreManagerInterface $storeManager,
+        string $configPathPrefix = self::CONFIG_PATH_PREFIX
     ) {
         $this->scopeConfig = $scopeConfig;
         $this->storeManager = $storeManager;
+        $this->configPathPrefix = $configPathPrefix;
     }
 
     /**
@@ -59,7 +69,7 @@ class HostedFieldsScopeConfig
     public function getValue(string $field, ?string $scope, $scopeCode)
     {
         return $this->scopeConfig->getValue(
-            self::CONFIG_PATH_PREFIX . $field,
+            $this->configPathPrefix . $field,
             $scope ?: ScopeConfigInterface::SCOPE_TYPE_DEFAULT,
             $scopeCode
         );

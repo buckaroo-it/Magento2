@@ -2604,6 +2604,18 @@
     <!-- END Payment Method: Kbc -->
 
 
+    <!-- Bancontact Hosted Fields settings, read by the save check of its Hosted Fields setting -->
+    <virtualType name="BancontactHostedFieldsScopeConfig" type="Buckaroo\Magento2\Model\Config\HostedFieldsScopeConfig">
+        <arguments>
+            <argument name="configPathPrefix" xsi:type="string">payment/buckaroo_magento2_mrcash/</argument>
+        </arguments>
+    </virtualType>
+    <type name="Buckaroo\Magento2\Model\Config\Backend\BancontactHostedFields">
+        <arguments>
+            <argument name="hostedFieldsConfig" xsi:type="object">BancontactHostedFieldsScopeConfig</argument>
+        </arguments>
+    </type>
+
     <!-- Payment Method: Bancontact - Mrcash-->
     <!-- Mrcash Payment Method Facade configuration -->
     <virtualType name="MrcashFacade" type="Buckaroo\Magento2\Model\Method\BuckarooAdapter">

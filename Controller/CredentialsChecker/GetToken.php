@@ -162,7 +162,7 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
     }
 
     /**
-     * Retrieve the Hosted Fields client ID; Bancontact may have its own, see Mrcash::getHostedFieldsCredentials().
+     * Retrieve the Hosted Fields client ID of the payment method the token is for.
      *
      * @return string|null
      */
@@ -181,7 +181,7 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
     }
 
     /**
-     * Retrieve the Hosted Fields client secret; Bancontact may have its own.
+     * Retrieve the Hosted Fields client secret of the payment method the token is for.
      *
      * @return string|null
      */
