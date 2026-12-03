@@ -25,6 +25,17 @@ class BuckarooFeeAfterTax extends \Magento\Quote\Model\Quote\Address\Total\Abstr
     }
 
     /**
+     * Clear the request state and keep the collector code (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        parent::_resetState();
+        $this->setCode('tax_buckaroo_fee');
+    }
+
+    /**
      * Collect buckaroo fee tax totals
      *
      * @param \Magento\Quote\Model\Quote                          $quote

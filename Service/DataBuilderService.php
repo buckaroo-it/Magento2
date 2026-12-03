@@ -14,7 +14,9 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Service;
 
-class DataBuilderService
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
+
+class DataBuilderService implements ResetAfterRequestInterface
 {
     /**
      * @var array
@@ -78,5 +80,15 @@ class DataBuilderService
     {
         $this->data = [];
         return $this;
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->data = [];
     }
 }

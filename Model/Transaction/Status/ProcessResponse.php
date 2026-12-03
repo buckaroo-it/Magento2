@@ -22,8 +22,14 @@ use Magento\Checkout\Model\Session;
 use Magento\Framework\Exception\NotFoundException;
 use Magento\Sales\Api\Data\OrderPaymentInterface;
 use Magento\Sales\Model\Order;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
-class ProcessResponse
+/**
+ * Applies a Buckaroo transaction status to its order
+ *
+ * @SuppressWarnings(PHPMD.CookieAndSessionMisuse)
+ */
+class ProcessResponse implements ResetAfterRequestInterface
 {
     /**
      * @var Order
@@ -230,5 +236,18 @@ class ProcessResponse
             Response::STATUSCODE_WAITING_ON_CONSUMER,
             Response::STATUSCODE_PAYMENT_ON_HOLD,
         ]);
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->response = null;
+        $this->order = null;
+        $this->payment = null;
+        $this->paymentConfig = null;
     }
 }

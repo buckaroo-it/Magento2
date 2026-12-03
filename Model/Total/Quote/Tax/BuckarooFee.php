@@ -141,6 +141,17 @@ class BuckarooFee extends CommonTaxCollector
     }
 
     /**
+     * Clear the request state and keep the collector code (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        parent::_resetState();
+        $this->setCode('pretax_buckaroo_fee');
+    }
+
+    /**
      * Collect Buckaroo fee related items and add them to tax calculation
      *
      * @param Quote                       $quote

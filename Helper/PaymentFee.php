@@ -27,8 +27,9 @@ use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Invoice;
 use Magento\Sales\Model\Order\Creditmemo;
 use Magento\Store\Api\Data\StoreInterface;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
-class PaymentFee extends AbstractHelper
+class PaymentFee extends AbstractHelper implements ResetAfterRequestInterface
 {
     /** @var AccountConfigProvider */
     protected $configProviderAccount;
@@ -459,5 +460,16 @@ class PaymentFee extends AbstractHelper
         }
 
         return $this->partialPaymentMethods;
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->buckarooFee = false;
+        $this->buckarooFeeTax = false;
     }
 }

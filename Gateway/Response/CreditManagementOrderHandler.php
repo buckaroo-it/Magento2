@@ -17,8 +17,9 @@ namespace Buckaroo\Magento2\Gateway\Response;
 use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
 use Buckaroo\Transaction\Response\TransactionResponse;
 use Magento\Payment\Gateway\Response\HandlerInterface;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
-class CreditManagementOrderHandler implements HandlerInterface
+class CreditManagementOrderHandler implements HandlerInterface, ResetAfterRequestInterface
 {
     public const INVOICE_KEY = 'buckaroo_cm3_invoice_key';
 
@@ -95,5 +96,15 @@ class CreditManagementOrderHandler implements HandlerInterface
         }
 
         return '';
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->response = null;
     }
 }

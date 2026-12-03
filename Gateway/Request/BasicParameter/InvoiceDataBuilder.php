@@ -17,8 +17,9 @@ namespace Buckaroo\Magento2\Gateway\Request\BasicParameter;
 use Magento\Payment\Gateway\Request\BuilderInterface;
 use Magento\Sales\Model\Order;
 use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
-class InvoiceDataBuilder implements BuilderInterface
+class InvoiceDataBuilder implements BuilderInterface, ResetAfterRequestInterface
 {
     /**
      * @var Order
@@ -105,5 +106,17 @@ class InvoiceDataBuilder implements BuilderInterface
         $this->isCustomInvoiceId = $isCustomInvoiceId;
 
         return $this;
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->order = null;
+        $this->invoiceId = null;
+        $this->isCustomInvoiceId = false;
     }
 }

@@ -64,6 +64,17 @@ class BuckarooAlreadyPay extends AbstractTotal
     }
 
     /**
+     * Clear the request state and keep the collector code (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        parent::_resetState();
+        $this->setCode('buckaroo_already_paid');
+    }
+
+    /**
      * Add buckaroo fee information to address
      *
      * @param Quote $quote

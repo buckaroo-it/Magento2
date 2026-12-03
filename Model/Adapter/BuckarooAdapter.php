@@ -40,11 +40,12 @@ use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\Encryption\Encryptor;
 use Magento\Framework\Locale\Resolver;
 use Magento\Store\Model\StoreManagerInterface;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
-class BuckarooAdapter
+class BuckarooAdapter implements ResetAfterRequestInterface
 {
     /** Total and connect timeout (seconds) for status lookups after a lost answer */
     private const LOOKUP_TIMEOUTS = [6, 3];
@@ -616,5 +617,15 @@ class BuckarooAdapter
         } catch (\Buckaroo\Exceptions\BuckarooException $e) {
             throw new Exception(new Phrase($e->getMessage()), $e, $e->getCode());
         }
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->buckaroo = null;
     }
 }
