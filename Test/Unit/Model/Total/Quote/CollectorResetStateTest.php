@@ -1,5 +1,4 @@
 <?php
-// phpcs:ignoreFile
 /**
  * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
@@ -11,6 +10,8 @@
  * @copyright Copyright (c) Buckaroo B.V.
  * @license   MIT
  */
+declare(strict_types=1);
+
 namespace Buckaroo\Magento2\Test\Unit\Model\Total\Quote;
 
 use Buckaroo\Magento2\Model\Total\Quote\BuckarooAlreadyPay;
