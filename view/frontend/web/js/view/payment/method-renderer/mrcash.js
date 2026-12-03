@@ -10,7 +10,7 @@
  * @license   MIT
  */
 /*browser:true*/
-/*global define*/
+/*global define, requirejs*/
 define(
     [
         'jquery',
@@ -362,7 +362,18 @@ define(
                 return new Promise(function (resolve, reject) {
                     require(['BuckarooHostedFieldsSdk'], function (sdk) {
                         resolve(sdk || window.BuckarooHostedFieldsSdk);
-                    }, reject);
+                    }, function (error) {
+                        // Forget the failed load, so the next initialisation fetches the script again. The SDK
+                        // is mapped to its URL in requirejs-config.js, so undefine the ids RequireJS reports.
+                        ((error && error.requireModules) || []).forEach(function (id) {
+                            try {
+                                requirejs.undef(id);
+                            } catch (e) {
+                                // Not registered: nothing to forget.
+                            }
+                        });
+                        reject(error);
+                    });
                 });
             },
 
