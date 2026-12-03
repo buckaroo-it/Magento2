@@ -66,6 +66,17 @@ class BuckarooFee extends AbstractTotal
     }
 
     /**
+     * Clear the request state and keep the collector code (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        parent::_resetState();
+        $this->setCode('buckaroo_fee');
+    }
+
+    /**
      * Collect grand total address amount
      *
      * @param Quote                       $quote

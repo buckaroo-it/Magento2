@@ -19,11 +19,12 @@ use Magento\Payment\Gateway\Data\PaymentDataObjectInterface;
 use Magento\Payment\Gateway\Request\BuilderInterface;
 use Magento\Payment\Model\InfoInterface;
 use Magento\Sales\Model\Order;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
 /**
  * @SuppressWarnings(PHPMD.NumberOfChildren)
  */
-abstract class AbstractDataBuilder implements BuilderInterface
+abstract class AbstractDataBuilder implements BuilderInterface, ResetAfterRequestInterface
 {
     /**
      * @var Order
@@ -120,5 +121,16 @@ abstract class AbstractDataBuilder implements BuilderInterface
         $this->order = $order;
 
         return $this;
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->order = null;
+        $this->payment = null;
     }
 }

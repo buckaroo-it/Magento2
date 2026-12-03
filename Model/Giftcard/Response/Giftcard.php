@@ -31,11 +31,12 @@ use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Sales\Api\OrderRepositoryInterface;
 use Magento\Sales\Model\Order;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
-class Giftcard
+class Giftcard implements ResetAfterRequestInterface
 {
     /**
      * @var TransactionResponse
@@ -406,5 +407,16 @@ class Giftcard
                 $th->getMessage()
             ));
         }
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->quote = null;
+        $this->response = null;
     }
 }

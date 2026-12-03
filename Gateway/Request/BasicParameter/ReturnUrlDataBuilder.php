@@ -24,8 +24,9 @@ use Magento\Framework\UrlInterface;
 use Magento\Payment\Gateway\Request\BuilderInterface;
 use Magento\Sales\Model\Order;
 use Magento\Store\Model\StoreManagerInterface;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
-class ReturnUrlDataBuilder implements BuilderInterface
+class ReturnUrlDataBuilder implements BuilderInterface, ResetAfterRequestInterface
 {
     public const ADDITIONAL_RETURN_URL = 'buckaroo_return_url';
 
@@ -234,5 +235,16 @@ class ReturnUrlDataBuilder implements BuilderInterface
         }
 
         return $code === '' ? '' : '?' . StoreManagerInterface::PARAM_NAME . '=' . urlencode($code);
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->returnUrl = null;
+        $this->returnUrlOrderKey = null;
     }
 }

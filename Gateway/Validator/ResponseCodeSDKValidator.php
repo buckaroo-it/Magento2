@@ -17,16 +17,18 @@ namespace Buckaroo\Magento2\Gateway\Validator;
 use Buckaroo\Magento2\Gateway\Helper\GatewayFailureDescription;
 use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
 use Buckaroo\Magento2\Helper\Data;
+use Buckaroo\Magento2\Model\Method\BuckarooAdapter;
 use Buckaroo\Magento2\Model\Transaction\Status\Response;
 use Buckaroo\Transaction\Response\TransactionResponse;
 use Magento\Framework\App\Request\Http;
 use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 use Magento\Payment\Gateway\Validator\AbstractValidator;
 use Magento\Payment\Gateway\Validator\ResultInterface;
 use Magento\Payment\Gateway\Validator\ResultInterfaceFactory;
 use Psr\Log\LoggerInterface;
 
-class ResponseCodeSDKValidator extends AbstractValidator
+class ResponseCodeSDKValidator extends AbstractValidator implements ResetAfterRequestInterface
 {
     /**
      * @var Data $helper
@@ -47,6 +49,13 @@ class ResponseCodeSDKValidator extends AbstractValidator
      * @var LoggerInterface
      */
     private $logger;
+
+    /**
+     * Whether this request turned the void request off after a failed Klarna payment
+     *
+     * @var bool
+     */
+    private bool $voidRequestDisabled = false;
 
     /**
      * @param Data                   $helper
@@ -253,6 +262,23 @@ class ResponseCodeSDKValidator extends AbstractValidator
             'buckaroo_magento2_klarna',
         ])) {
             $methodInstanceClass::$requestOnVoid = false;
+            $this->voidRequestDisabled = true;
+        }
+    }
+
+    /**
+     * Forget the last response and turn the void request back on for the next request
+     *
+     * The GraphQL Application Server keeps this validator and the static flag between requests.
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->transaction = null;
+        if ($this->voidRequestDisabled) {
+            BuckarooAdapter::$requestOnVoid = true;
+            $this->voidRequestDisabled = false;
         }
     }
 

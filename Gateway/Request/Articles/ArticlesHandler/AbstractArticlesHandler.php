@@ -36,13 +36,14 @@ use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\ScopeInterface;
 use Magento\Tax\Model\Calculation;
 use Magento\Tax\Model\Config;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  * @SuppressWarnings(PHPMD.ExcessiveClassComplexity)
  * @SuppressWarnings(PHPMD.TooManyFields)
  */
-abstract class AbstractArticlesHandler implements ArticleHandlerInterface
+abstract class AbstractArticlesHandler implements ArticleHandlerInterface, ResetAfterRequestInterface
 {
     public const TAX_CALCULATION_INCLUDES_TAX = 'tax/calculation/price_includes_tax';
     public const TAX_CALCULATION_SHIPPING_INCLUDES_TAX = 'tax/calculation/shipping_includes_tax';
@@ -2149,5 +2150,18 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
         $this->buckarooLog->addDebug(__METHOD__ . '|Gift card discount found: ' . $discount);
 
         return $this->getArticleArrayLine('Discount Gift Card', 6, 1, -$discount, 0);
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->order = null;
+        $this->quote = null;
+        $this->payment = null;
+        $this->creditAllocationInvoice = null;
     }
 }

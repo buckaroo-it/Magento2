@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Gateway\Request\Articles;
 
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
+
 /**
  * Carries the assembled article total from the articles data builder to the amount data
  * builder within one gateway request.
@@ -22,7 +24,7 @@ namespace Buckaroo\Magento2\Gateway\Request\Articles;
  * capture request that sends no article lines (CreditcardCaptureRequest) must fall back to the
  * invoice total rather than pick up whatever was written earlier in the same process.
  */
-class ArticleTotalRegistry
+class ArticleTotalRegistry implements ResetAfterRequestInterface
 {
     /**
      * Article lines assembled for an order (authorize).
@@ -87,5 +89,15 @@ class ArticleTotalRegistry
         }
 
         return round($total, 2);
+    }
+
+    /**
+     * Forget the totals of the previous request (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->totals = [];
     }
 }

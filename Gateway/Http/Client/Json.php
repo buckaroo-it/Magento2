@@ -18,8 +18,9 @@ use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Logging\LogSanitizer;
 use Buckaroo\Magento2\Model\ConfigProvider\Account;
 use Magento\Framework\HTTP\Client\Curl;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
-class Json
+class Json implements ResetAfterRequestInterface
 {
     /**
      * @var Curl
@@ -284,5 +285,16 @@ class Json
             'uri' => 'https://' . $url,
             'uri2' => strtolower(rawurlencode($url))
         ];
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->secretKey = '';
+        $this->websiteKey = '';
     }
 }

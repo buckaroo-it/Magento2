@@ -38,6 +38,17 @@ class BuckarooRemainingAmount extends AbstractTotal
     }
 
     /**
+     * Clear the request state and keep the collector code (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        parent::_resetState();
+        $this->setCode('remaining_amount');
+    }
+
+    /**
      * Fetch remaining amount for display in the frontend.
      *
      * @param Quote $quote

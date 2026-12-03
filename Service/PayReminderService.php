@@ -16,13 +16,14 @@ namespace Buckaroo\Magento2\Service;
 
 use Buckaroo\Magento2\Helper\PaymentGroupTransaction;
 use Magento\Sales\Model\Order;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
 /**
  * Shared instance: all memoized state is keyed by order increment id so that
  * requests touching multiple orders (PayLink batches, mass refunds, API flows)
  * never leak one order's remainder or service action into another.
  */
-class PayReminderService
+class PayReminderService implements ResetAfterRequestInterface
 {
     /**
      * @var float[] keyed by order increment id
@@ -205,5 +206,17 @@ class PayReminderService
     public function setServiceAction(string $serviceAction, ?string $incrementId = null): void
     {
         $this->serviceAction[(string)$incrementId] = $serviceAction;
+    }
+
+    /**
+     * Forget the amounts of the previous request (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->payRemainder = [];
+        $this->serviceAction = [];
+        $this->alreadyPaid = [];
     }
 }

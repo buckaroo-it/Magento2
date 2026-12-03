@@ -383,6 +383,36 @@ class ResponseCodeSDKValidatorTest extends TestCase
     }
 
     /**
+     * The flag only lasts for the request: the next request in the same process sends void requests again.
+     */
+    public function testResetStateTurnsTheVoidRequestBackOn(): void
+    {
+        $resultFactory = $this->createMock(ResultInterfaceFactory::class);
+        $resultFactory->method('create')->willReturn($this->createMock(ResultInterface::class));
+
+        $validator = $this->createValidator($resultFactory);
+        $validator->validate([
+            'response' => ['object' => $this->createResponse([])],
+            'payment' => $this->createPaymentMock('buckaroo_magento2_klarnakp', BuckarooAdapter::class),
+        ]);
+        $validator->_resetState();
+
+        $this->assertTrue(BuckarooAdapter::$requestOnVoid);
+    }
+
+    /**
+     * A reset leaves the flag alone when this validator did not turn it off.
+     */
+    public function testResetStateKeepsAFlagItDidNotChange(): void
+    {
+        $validator = $this->createValidator($this->createMock(ResultInterfaceFactory::class));
+        BuckarooAdapter::$requestOnVoid = false;
+        $validator->_resetState();
+
+        $this->assertFalse(BuckarooAdapter::$requestOnVoid);
+    }
+
+    /**
      * Other methods keep their void request.
      */
     public function testMissingStatusKeepsVoidRequestForOtherMethods(): void
