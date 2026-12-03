@@ -48,6 +48,12 @@ define(
 
         var FIELD_WRAPPERS = ['#bc-name-wrapper', '#bc-number-wrapper', '#bc-expiry-wrapper'];
 
+        /**
+         * A token is treated as expired this long before it really expires: more than the refresh
+         * timer's own margin, so a submission never races the timed refresh.
+         */
+        var TOKEN_EXPIRY_MARGIN_MS = 2000;
+
         return Component.extend({
             defaults: {
                 template: 'Buckaroo_Magento2/payment/buckaroo_magento2_mrcash',
@@ -60,6 +66,12 @@ define(
             hostedFieldsErrorGate: null,
             tokenExpiresAt: null,
             tokenRefreshTimer: null,
+
+            /**
+             * Increased by every Hosted Fields initialisation; a pending one that is no longer the
+             * latest drops its result instead of mounting a second set of fields.
+             */
+            hostedFieldsGeneration: 0,
 
             initObservable: function () {
                 this._super().observe(['checkoutMode']);
@@ -124,6 +136,7 @@ define(
              */
             initHostedFieldsContainer: function () {
                 this.removeHostedFieldIframes();
+                this.isHostedFieldsValid(false);
                 this.getOAuthToken();
             },
 
@@ -131,6 +144,8 @@ define(
              * Retrieve an OAuth token for the Bancontact Hosted Fields and mount them.
              */
             async getOAuthToken() {
+                const generation = ++this.hostedFieldsGeneration;
+
                 try {
                     const response = await $.ajax({
                         url: urlBuilder.build('/buckaroo/credentialschecker/gettoken'),
@@ -144,6 +159,10 @@ define(
                         }
                     });
 
+                    if (!this.isCurrentGeneration(generation)) {
+                        return;
+                    }
+
                     if (response.error) {
                         this.oauthTokenError(this.getUnavailableMessage());
                         return;
@@ -152,10 +171,22 @@ define(
                     this.tokenExpiresAt = Date.now() + response.data.expires_in * 1000;
                     this.scheduleTokenRefresh(response.data.expires_in);
 
-                    await this.initHostedFields(response.data.access_token);
+                    await this.initHostedFields(response.data.access_token, generation);
                 } catch (error) {
-                    this.oauthTokenError(this.getUnavailableMessage());
+                    if (this.isCurrentGeneration(generation)) {
+                        this.oauthTokenError(this.getUnavailableMessage());
+                    }
                 }
+            },
+
+            /**
+             * Whether an initialisation is still the latest one
+             *
+             * @param {Number} generation
+             * @returns {Boolean}
+             */
+            isCurrentGeneration: function (generation) {
+                return generation === this.hostedFieldsGeneration;
             },
 
             /**
@@ -173,7 +204,8 @@ define(
             scheduleTokenRefresh: function (expiresIn) {
                 clearTimeout(this.tokenRefreshTimer);
                 this.tokenRefreshTimer = setTimeout(() => {
-                    if (this.isHostedFieldsMode() && this.isChecked() === this.getCode()) {
+                    // Never tear the fields down while their details are being submitted.
+                    if (this.isHostedFieldsMode() && this.isChecked() === this.getCode() && !this.isSubmitting()) {
                         this.resetHostedFields(
                             $.mage.__('We are refreshing the payment form, because the session has expired.')
                         );
@@ -229,14 +261,18 @@ define(
              *
              * @param {String} accessToken
              */
-            async initHostedFields(accessToken) {
+            async initHostedFields(accessToken, generation) {
                 try {
                     const sdk = await this.loadHostedFieldsSdk();
-                    this.sdkClient = new sdk.HFClient(accessToken);
-                    this.sdkClient.setLanguage(document.documentElement.lang.split(/[-_]/)[0]);
-                    this.sdkClient.setSupportedServices([HOSTED_FIELDS_SERVICE]);
+                    if (!this.isCurrentGeneration(generation)) {
+                        return;
+                    }
 
-                    this.hostedFieldsErrorGate = errorGate.createErrorGate({
+                    const client = new sdk.HFClient(accessToken);
+                    client.setLanguage(document.documentElement.lang.split(/[-_]/)[0]);
+                    client.setSupportedServices([HOSTED_FIELDS_SERVICE]);
+
+                    const gate = errorGate.createErrorGate({
                         errorElementIds: {
                             cardHolderName: 'bc-name-error',
                             cardNumber: 'bc-number-error',
@@ -245,11 +281,16 @@ define(
                         messages: this.getValidationMessages()
                     });
 
-                    await this.sdkClient.startSession((event) => {
-                        this.sdkClient.handleValidation(event);
-                        this.hostedFieldsErrorGate.handle(event);
+                    // Events of a session that is no longer the latest are ignored.
+                    await client.startSession((event) => {
+                        if (!this.isCurrentGeneration(generation)) {
+                            return;
+                        }
 
-                        const valid = this.sdkClient.formIsValid();
+                        client.handleValidation(event);
+                        gate.handle(event);
+
+                        const valid = client.formIsValid();
                         this.isHostedFieldsValid(valid);
 
                         if (valid) {
@@ -257,23 +298,33 @@ define(
                         }
                     });
 
+                    if (!this.isCurrentGeneration(generation)) {
+                        return;
+                    }
+
+                    this.sdkClient = client;
+                    this.hostedFieldsErrorGate = gate;
+
+                    // Drop whatever an earlier initialisation mounted, right before mounting this one.
+                    this.removeHostedFieldIframes();
+
                     const styling = this.getFieldStyling();
                     const placeholders = this.buckaroo.placeholders || {};
 
                     await Promise.all([
-                        this.sdkClient.mountCardHolderName('#bc-name-wrapper', {
+                        client.mountCardHolderName('#bc-name-wrapper', {
                             id: 'bcname',
                             placeHolder: placeholders.cardholderName || 'John Doe',
                             labelSelector: '#bc-name-label',
                             baseStyling: styling
                         }),
-                        this.sdkClient.mountCardNumber('#bc-number-wrapper', {
+                        client.mountCardNumber('#bc-number-wrapper', {
                             id: 'bcnumber',
                             placeHolder: placeholders.cardNumber || '6703 xxxx xxxx xxxx',
                             labelSelector: '#bc-number-label',
                             baseStyling: styling
                         }),
-                        this.sdkClient.mountExpiryDate('#bc-expiry-wrapper', {
+                        client.mountExpiryDate('#bc-expiry-wrapper', {
                             id: 'bcexpiry',
                             placeHolder: placeholders.expiryDate || 'MM / YY',
                             labelSelector: '#bc-expiry-label',
@@ -281,9 +332,11 @@ define(
                         })
                     ]);
                 } catch (error) {
-                    this.paymentError(
-                        $.mage.__('An error occurred while initializing the payment form. Please try again.')
-                    );
+                    if (this.isCurrentGeneration(generation)) {
+                        this.paymentError(
+                            $.mage.__('An error occurred while initializing the payment form. Please try again.')
+                        );
+                    }
                 }
             },
 
@@ -404,7 +457,7 @@ define(
 
                 this.isSubmitting(true);
 
-                if (Date.now() > this.tokenExpiresAt) {
+                if (Date.now() > this.tokenExpiresAt - TOKEN_EXPIRY_MARGIN_MS) {
                     await this.resetHostedFields($.mage.__('Session expired, please try again.'));
                     this.isSubmitting(false);
                     return;
@@ -422,8 +475,9 @@ define(
                     return;
                 }
 
-                // On success the shopper is redirected, so the flag stays set.
-                $.when(placeOrderAction(this.getData(), this.redirectAfterPlaceOrder, this.messageContainer))
+                // Buckaroo's redirect is followed, and without one the shopper goes to the success page,
+                // so the flag stays set on success.
+                $.when(placeOrderAction(this.getData(), true, this.messageContainer))
                     .fail(async () => {
                         await this.resetHostedFields();
                         this.isSubmitting(false);

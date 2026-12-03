@@ -947,3 +947,8 @@
 "Let customers enter their Bancontact card details in the checkout through Buckaroo Hosted Fields. When disabled, customers are redirected to Buckaroo.","Consente ai clienti di inserire i dati della carta Bancontact nel checkout tramite Buckaroo Hosted Fields. Se disattivato, i clienti vengono reindirizzati a Buckaroo."
 "Color for the text typed inside Bancontact card input fields. This is different from the payment method description color above.","Colore del testo digitato nei campi della carta Bancontact. È diverso dal colore della descrizione del metodo di pagamento qui sopra."
 "Enter the Buckaroo Hosted Fields Client ID and Client Secret before enabling Bancontact Hosted Fields.","Inserisci il Client ID e il Client Secret di Buckaroo Hosted Fields prima di attivare Bancontact Hosted Fields."
+"Clear","Cancella"
+"Payment form has been cleared.","Il modulo di pagamento è stato svuotato."
+"Payment processing failed. Please try again.","Non è stato possibile elaborare il pagamento. Riprova."
+"Session expired, please try again.","La sessione è scaduta, riprova."
+"We are refreshing the payment form, because the session has expired.","Stiamo aggiornando il modulo di pagamento perché la sessione è scaduta."
