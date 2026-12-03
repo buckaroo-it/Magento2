@@ -19,6 +19,7 @@ use Buckaroo\Magento2\Model\Total\Quote\BuckarooFee;
 use Buckaroo\Magento2\Model\Total\Quote\BuckarooRemainingAmount;
 use Buckaroo\Magento2\Model\Total\Quote\Tax\BuckarooFee as BuckarooFeeTax;
 use Buckaroo\Magento2\Model\Total\Quote\Tax\BuckarooFeeAfterTax;
+use Magento\Quote\Model\Quote\Address;
 use Magento\Quote\Model\Quote\Address\Total\AbstractTotal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -48,9 +49,12 @@ class CollectorResetStateTest extends TestCase
             ->onlyMethods([])
             ->getMock();
         $collector->setCode('stale');
+        $address = new \ReflectionProperty(AbstractTotal::class, '_address');
+        $address->setValue($collector, $this->createMock(Address::class));
 
         $collector->_resetState();
 
         $this->assertSame($code, $collector->getCode());
+        $this->assertNull($address->getValue($collector), 'the parent reset must run too');
     }
 }

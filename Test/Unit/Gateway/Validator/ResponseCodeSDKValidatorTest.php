@@ -398,6 +398,11 @@ class ResponseCodeSDKValidatorTest extends TestCase
         $validator->_resetState();
 
         $this->assertTrue(BuckarooAdapter::$requestOnVoid);
+
+        // The validator gave the flag back: a later reset leaves another class's change alone
+        BuckarooAdapter::$requestOnVoid = false;
+        $validator->_resetState();
+        $this->assertFalse(BuckarooAdapter::$requestOnVoid);
     }
 
     /**
