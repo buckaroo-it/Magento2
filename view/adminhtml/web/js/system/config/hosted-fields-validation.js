@@ -19,19 +19,36 @@ define([
     'use strict';
 
     var ruleName = 'buckaroo-required-if-hosted-fields-active',
-        activeSuffix = 'buckaroo_magento2_creditcards_active',
         credentialPattern = /hosted_fields_client_(id|secret)$/,
+        // Test, Live (Credit and Debit Cards) or Yes (Bancontact)
         enabledModes = ['1', '2'],
-        inheritedModeKey = 'buckarooInheritedMode';
+        inheritedModeKey = 'buckarooInheritedMode',
+        // The select that turns Hosted Fields on, in the same group as the credentials
+        toggles = [
+            {idSuffix: 'buckaroo_magento2_creditcards_active', field: 'active'},
+            {idSuffix: 'buckaroo_magento2_mrcash_buckaroo_magento2_default_hosted_fields', field: 'hosted_fields'}
+        ];
 
     /**
-     * Find the "Enable Credit and Debit Cards (Hosted Fields)" select that belongs to a credential input
+     * Find the select that turns Hosted Fields on for a credential input
      *
      * @param {HTMLElement} element
      * @returns {jQuery}
      */
     function getActiveSelect(element) {
-        return $(document.getElementById(element.id.replace(credentialPattern, 'active')));
+        var prefix = element.id.replace(credentialPattern, ''),
+            i,
+            select;
+
+        for (i = 0; i < toggles.length; i++) {
+            select = document.getElementById(prefix + toggles[i].field);
+
+            if (select) {
+                return $(select);
+            }
+        }
+
+        return $(null);
     }
 
     /**
@@ -55,7 +72,7 @@ define([
     }
 
     /**
-     * Whether the mode for this scope is Test or Live, either selected or inherited
+     * Whether the mode for this scope turns Hosted Fields on (Test, Live or Yes), either selected or inherited
      *
      * @param {jQuery} $active
      * @returns {boolean}
@@ -78,12 +95,13 @@ define([
     );
 
     /**
-     * Show the required marker on the credential rows while the mode is Test or Live
+     * Show the required marker on the credential rows while Hosted Fields are on
      *
      * @param {jQuery} $active
+     * @param {string} field Name of the select's setting
      */
-    function toggleRequired($active) {
-        var prefix = $active.attr('id').slice(0, -'active'.length),
+    function toggleRequired($active, field) {
+        var prefix = $active.attr('id').slice(0, -field.length),
             required = isEnabled($active);
 
         $.each(['hosted_fields_client_id', 'hosted_fields_client_secret'], function (index, field) {
@@ -92,26 +110,22 @@ define([
     }
 
     return function () {
-        var $active = $('select[id$="' + activeSuffix + '"]');
+        toggles.forEach(function (toggle) {
+            $('select[id$="' + toggle.idSuffix + '"]').each(function () {
+                var $select = $(this),
+                    $inherit = $('#' + this.id + '_inherit');
 
-        if (!$active.length) {
-            return;
-        }
+                if ($select.prop('disabled')) {
+                    $select.data(inheritedModeKey, String($select.val()));
+                }
 
-        $active.each(function () {
-            var $select = $(this),
-                $inherit = $('#' + this.id + '_inherit');
-
-            if ($select.prop('disabled')) {
-                $select.data(inheritedModeKey, String($select.val()));
-            }
-
-            toggleRequired($select);
-            $select.on('change', function () {
-                toggleRequired($select);
-            });
-            $inherit.on('change', function () {
-                toggleRequired($select);
+                toggleRequired($select, toggle.field);
+                $select.on('change', function () {
+                    toggleRequired($select, toggle.field);
+                });
+                $inherit.on('change', function () {
+                    toggleRequired($select, toggle.field);
+                });
             });
         });
     };

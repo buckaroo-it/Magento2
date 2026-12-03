@@ -135,15 +135,17 @@ class BuckarooAdapter
     /**
      * Execute request using Buckaroo SDK
      *
-     * @param string $action
-     * @param string $method
-     * @param array  $data
+     * @param string      $action
+     * @param string      $method    Payment method the account, mode and store settings are read for
+     * @param array       $data
+     * @param string|null $sdkMethod SDK payment method to send the request with, when the method's own one
+     *                               lacks the action; defaults to the SDK method mapped to $method
      *
      * @throws \Throwable
      *
      * @return TransactionResponse
      */
-    public function execute(string $action, string $method, array $data): TransactionResponse
+    public function execute(string $action, string $method, array $data, ?string $sdkMethod = null): TransactionResponse
     {
         $orderStoreId = null;
 
@@ -183,7 +185,7 @@ class BuckarooAdapter
         }
 
         $this->setClientSdk($method, $orderStoreId, $skipActiveCheck, $originalTransactionWasTest, $cultureOverride);
-        $payment = $this->buckaroo->method($this->getMethodName($method));
+        $payment = $this->buckaroo->method($sdkMethod ?? $this->getMethodName($method));
 
         try {
             if ($this->isCreditManagementOfType($data, BuilderComposite::TYPE_ORDER)) {

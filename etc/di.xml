@@ -144,10 +144,6 @@
         <plugin name="buckaroo_magento2_fee_total_converter" type="Buckaroo\Magento2\Plugin\TotalsConverter" />
     </type>
 
-    <type name="Magento\Framework\View\Asset\Minification">
-        <plugin name="my-exclude" type="Buckaroo\Magento2\Plugin\ExcludeFilesFromMinification" />
-    </type>
-
     <type name="Magento\CatalogInventory\Model\Configuration">
         <plugin name="buckarooCatalogInventoryConfiguration" type="Buckaroo\Magento2\Plugin\CatalogInventory\Model\Configuration" />
     </type>
@@ -2649,7 +2645,7 @@
     <virtualType name="MrcashOrderCommand" type="BuckarooOrderCommand">
         <arguments>
             <argument name="requestBuilder" xsi:type="object">MrcashOrderRequest</argument>
-            <argument name="client" xsi:type="object">TransactionPay</argument>
+            <argument name="client" xsi:type="object">Buckaroo\Magento2\Gateway\Http\Client\TransactionPayOrPayWithToken</argument>
         </arguments>
     </virtualType>
     <!-- Mrcash Order Command - Request Builder -->
@@ -2657,12 +2653,29 @@
         <arguments>
             <argument name="builders" xsi:type="array">
                 <item name="order_request" xsi:type="string">BuckarooOrderRequest</item>
-                <item name="token_encrypted_data" xsi:type="string">Buckaroo\Magento2\Gateway\Request\TokenEncryptedDataBuilder</item>
+                <item name="hosted_fields" xsi:type="string">Buckaroo\Magento2\Gateway\Request\BancontactHostedFieldsDataBuilder</item>
             </argument>
         </arguments>
     </virtualType>
     <!-- END Mrcash Order Command -->
     <!-- END Mrcash Commands infrastructure -->
+
+    <!-- Mrcash Hosted Fields settings validation -->
+    <virtualType name="BancontactHostedFieldsScopeConfig" type="Buckaroo\Magento2\Model\Config\HostedFieldsScopeConfig">
+        <arguments>
+            <argument name="configPathPrefix" xsi:type="string">payment/buckaroo_magento2_mrcash/</argument>
+        </arguments>
+    </virtualType>
+    <type name="Buckaroo\Magento2\Model\Config\Backend\BancontactHostedFieldsActive">
+        <arguments>
+            <argument name="hostedFieldsConfig" xsi:type="object">BancontactHostedFieldsScopeConfig</argument>
+        </arguments>
+    </type>
+    <type name="Buckaroo\Magento2\Model\Config\Backend\BancontactHostedFieldsCredential">
+        <arguments>
+            <argument name="hostedFieldsConfig" xsi:type="object">BancontactHostedFieldsScopeConfig</argument>
+        </arguments>
+    </type>
     <!-- END Payment Method: Bancontact - Mrcash -->
 
     <!-- Payment Method: Billink -->

@@ -19,7 +19,9 @@ use Magento\Store\Model\ScopeInterface;
 use Magento\Store\Model\StoreManagerInterface;
 
 /**
- * Reads Credit and Debit Cards (Hosted Fields) settings for the scope a config save runs on and for its parent scope
+ * Reads the Hosted Fields settings of a payment method for the scope a config save runs on and for its parent scope
+ *
+ * Reads the Credit and Debit Cards settings unless another payment method's config path prefix is injected.
  */
 class HostedFieldsScopeConfig
 {
@@ -36,15 +38,23 @@ class HostedFieldsScopeConfig
     private StoreManagerInterface $storeManager;
 
     /**
+     * @var string
+     */
+    private string $configPathPrefix;
+
+    /**
      * @param ScopeConfigInterface  $scopeConfig
      * @param StoreManagerInterface $storeManager
+     * @param string                $configPathPrefix
      */
     public function __construct(
         ScopeConfigInterface $scopeConfig,
-        StoreManagerInterface $storeManager
+        StoreManagerInterface $storeManager,
+        string $configPathPrefix = self::CONFIG_PATH_PREFIX
     ) {
         $this->scopeConfig = $scopeConfig;
         $this->storeManager = $storeManager;
+        $this->configPathPrefix = $configPathPrefix;
     }
 
     /**
@@ -59,7 +69,7 @@ class HostedFieldsScopeConfig
     public function getValue(string $field, ?string $scope, $scopeCode)
     {
         return $this->scopeConfig->getValue(
-            self::CONFIG_PATH_PREFIX . $field,
+            $this->configPathPrefix . $field,
             $scope ?: ScopeConfigInterface::SCOPE_TYPE_DEFAULT,
             $scopeCode
         );

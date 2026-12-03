@@ -34,90 +34,52 @@
             <!--/ko-->
         </div>
 
-        <!-- ko if: buckaroo.useClientSide -->
-
+        <!-- ko if: buckaroo.qrCode -->
         <div class="payment-method-second-col billing-address-form">
-
-            <input id="buckaroo_magento2_mrcash_clientSideModeCc" class="bank-types-input" type="radio" value="cc"
-                   data-bind="checked: clientSideMode" name="payment[buckaroo_magento2_mrcash][clientsidemode]">
-            <label for="buckaroo_magento2_mrcash_clientSideModeCc"><span data-bind="i18n: 'Bancontact card'"></span></label>
+            <input id="buckaroo_magento2_mrcash_paymentModeCard" class="bank-types-input" type="radio" value="card"
+                   name="payment[buckaroo_magento2_mrcash][payment_mode]" data-bind="checked: paymentMode">
+            <label for="buckaroo_magento2_mrcash_paymentModeCard"><span data-bind="i18n: 'Bancontact card'"></span></label>
             <br>
-
-            <!-- ko if: clientSideMode() == 'cc' -->
-            <form data-bind="mageInit: { 'validation': [] },
-                  attr: {'data-hasrequired': $t('* Required Fields')}" id="buckaroo_magento2_mrcash_clientSideModeCc_block">
-                <fieldset class="fieldset bk-mrcash">
-                    <legend class="hidden-fieldset-legend">Payment Details</legend>
-                        <div class="field required">
-                            <label class="label" for="buckaroo_magento2_mrcash_cardholdername"> <span data-bind="i18n: 'Name on card:'"> </span> </label>
-                            <div class="control">
-                                <input id="buckaroo_magento2_mrcash_cardholdername"
-                                       placeholder="John Doe"
-                                       type="text"
-                                       class="input-text field"
-                                       name="payment[buckaroo_magento2_mrcash][cardholdername]"
-                                       data-bind="
-                                        valueUpdate: 'blur',
-                                        value: cardHolderName,
-                                        event: { blur: validateField }"
-                                       data-validate="{'required': true, 'validateCardHolderName': true}">
-                            </div>
-                        </div>
-
-                        <div class="bk-card-date-wrap">
-                            <div class="field required bk-card-number" >
-                                <label class="label" for="buckaroo_magento2_mrcash_cardnumber"> <span data-bind="i18n: 'Card number:'"> </span> </label>
-                                <div class="control">
-                                    <input id="buckaroo_magento2_mrcash_cardnumber"
-                                        type="text"
-                                        class="input-text field"
-                                        name="payment[buckaroo_magento2_mrcash][cardnumber]"
-                                        data-bind="
-                                        valueUpdate: 'input',
-                                        value: formatedCardNumber,
-                                        attr: {
-                                            'maxlength': 23,
-                                            'placeholder': '0000 0000 0000 0000'
-                                        },
-                                        event: { blur: validateField }"
-                                        data-validate="{'required': true, 'validateCardHolderName': true}">
-                                </div>
-                            </div>
-
-                            <div class="field required bk-date">
-                                <label class="label" for="buckaroo_magento2_mrcash_expireDate">
-                                    <span data-bind="i18n: 'Expiration:'"></span>
-                                </label>
-                                <div class="control">
-                                    <input id="buckaroo_magento2_mrcash_expireDate"
-                                        type="text"
-                                        class="input-text field"
-                                        name="payment[buckaroo_magento2_mrcash][expireDate]"
-                                        data-bind="
-                                            valueUpdate: 'input',
-                                            value: formatedExpirationDate,
-                                            attr: {
-                                                'maxlength': 5,
-                                                'placeholder': 'MM/YY'
-                                            },
-                                            event: { blur: validateField }"
-                                        data-validate="{'required':true,  'bkValidateMonth':true, 'bkValidateYear':true}">
-                                </div>
-                            </div>
-                        </div>
-                    <div class="field">
-                        <span data-bind="i18n: 'Please make sure all fields are filled in correctly before proceeding.' ">  </span>
-                    </div>
-                </fieldset>
-            </form>
-            <!--/ko-->
-
-            <input id="buckaroo_magento2_mrcash_clientSideModeMobile" class="bank-types-input" type="radio"
-                   data-bind="checked: clientSideMode" value="mobile" name="payment[buckaroo_magento2_mrcash][clientsidemode]">
-            <label for="buckaroo_magento2_mrcash_clientSideModeMobile"><span data-bind="i18n: 'Bancontact QR'"></span></label>
-
+            <input id="buckaroo_magento2_mrcash_paymentModeQr" class="bank-types-input" type="radio" value="qr"
+                   name="payment[buckaroo_magento2_mrcash][payment_mode]" data-bind="checked: paymentMode">
+            <label for="buckaroo_magento2_mrcash_paymentModeQr"><span data-bind="i18n: 'Bancontact QR'"></span></label>
         </div>
+        <!--/ko-->
 
+        <!-- ko if: showHostedFields -->
+        <div class="payment-method-second-col billing-address-form bk-mrcash-hosted-fields"
+             data-bind="afterRender: initHostedFields">
+            <div class="field bk-hosted-field-row">
+                <label id="bc-name-label" for="bc-name-wrapper" class="label">
+                    <span data-bind="i18n: 'Cardholder Name:'"></span>
+                </label>
+                <div id="bc-name-wrapper" class="bk-hosted-field"></div>
+                <div id="bc-name-error" class="mage-error"></div>
+            </div>
+
+            <div class="field bk-hosted-field-row">
+                <label id="bc-number-label" for="bc-number-wrapper" class="label">
+                    <span data-bind="i18n: 'Card number:'"></span>
+                </label>
+                <div id="bc-number-wrapper" class="bk-hosted-field"></div>
+                <div id="bc-number-error" class="mage-error"></div>
+            </div>
+
+            <div class="field bk-hosted-field-row">
+                <label id="bc-expiry-label" for="bc-expiry-wrapper" class="label">
+                    <span data-bind="i18n: 'Expiry Date:'"></span>
+                </label>
+                <div id="bc-expiry-wrapper" class="bk-hosted-field"></div>
+                <div id="bc-expiry-error" class="mage-error"></div>
+            </div>
+
+            <div class="field">
+                <span data-bind="i18n: 'Please make sure all fields are filled in correctly before proceeding.'"></span>
+                <a class="bk-hosted-fields-clear" href="#" data-bind="click: clearHostedFields, i18n: 'Clear'"></a>
+            </div>
+
+            <div class="field mage-error" data-bind="text: hostedFieldsError, visible: hostedFieldsError"></div>
+        </div>
         <!--/ko-->
 
         <div class="actions-toolbar">
@@ -128,7 +90,7 @@
                         data-bind="
                         click: placeOrder,
                         attr: {title: $t('Place Order')},
-                        enable: (getCode() == isChecked()),
+                        enable: canPlaceOrder,
                         css: {disabled: !isPlaceOrderActionAllowed() }
                         "
                         disabled>
