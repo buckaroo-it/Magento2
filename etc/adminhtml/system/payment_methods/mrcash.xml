@@ -88,7 +88,7 @@
                 <label>Buckaroo Hosted Fields Client ID:</label>
                 <comment><![CDATA[Enter your Buckaroo Hosted Fields Client ID, obtainable from the Buckaroo Plaza at → Settings → <a href="https://plaza.buckaroo.nl/Configuration/TokenApi/Applications" target="_blank">Token registration</a>.]]></comment>
                 <tooltip>Please enter your Buckaroo Hosted Fields Client ID.</tooltip>
-                <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                <backend_model>Buckaroo\Magento2\Model\Config\Backend\BancontactHostedFieldsCredential</backend_model>
                 <validate>required-entry</validate>
                 <config_path>payment/buckaroo_magento2_mrcash/hosted_fields_client_id</config_path>
                 <depends>
@@ -100,7 +100,7 @@
                 <label>Buckaroo Hosted Fields Client Secret:</label>
                 <comment><![CDATA[Enter your Buckaroo Hosted Fields Client Secret, obtainable from the Buckaroo Plaza at → Settings → <a href="https://plaza.buckaroo.nl/Configuration/TokenApi/Applications" target="_blank">Token registration</a>.]]></comment>
                 <tooltip>Please enter your Buckaroo Hosted Fields Client Secret.</tooltip>
-                <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                <backend_model>Buckaroo\Magento2\Model\Config\Backend\BancontactHostedFieldsCredential</backend_model>
                 <validate>required-entry</validate>
                 <config_path>payment/buckaroo_magento2_mrcash/hosted_fields_client_secret</config_path>
                 <depends>

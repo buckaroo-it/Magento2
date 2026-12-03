@@ -32,6 +32,7 @@ use Magento\Framework\Controller\Result\JsonFactory;
 use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * The controller has to be built with mocks of all its constructor dependencies.
@@ -210,6 +211,32 @@ class GetTokenTest extends BaseTest
         $this->buildInstance($this->createGuardMock(true), $tokenClient, null, null, $mrcash)->execute();
 
         $this->assertSame(['Visa'], $this->capturedData['data']['issuers']);
+    }
+
+    /**
+     * Bancontact and the credit cards each have their own token budget, so one never uses up the other's.
+     *
+     * @param string|null $paymentMethod
+     * @param string      $expectedScope
+     */
+    #[DataProvider('rateLimitScopeProvider')]
+    public function testEachMethodUsesItsOwnRateLimitScope(?string $paymentMethod, string $expectedScope): void
+    {
+        $guard = $this->createMock(CheckoutTokenRequestGuard::class);
+        $guard->method('isAuthorized')->willReturn(true);
+        $guard->expects($this->once())->method('consumeRateLimit')->with($expectedScope)->willReturn(false);
+
+        $this->buildInstance($guard, null, null, $paymentMethod)->execute();
+
+        $this->assertSame(429, $this->capturedCode);
+    }
+
+    public static function rateLimitScopeProvider(): array
+    {
+        return [
+            'credit cards' => [null, 'hostedfields'],
+            'bancontact'   => [Mrcash::CODE, 'hostedfields_bancontact'],
+        ];
     }
 
     /**

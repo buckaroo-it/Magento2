@@ -2615,6 +2615,11 @@
             <argument name="hostedFieldsConfig" xsi:type="object">BancontactHostedFieldsScopeConfig</argument>
         </arguments>
     </type>
+    <type name="Buckaroo\Magento2\Model\Config\Backend\BancontactHostedFieldsCredential">
+        <arguments>
+            <argument name="hostedFieldsConfig" xsi:type="object">BancontactHostedFieldsScopeConfig</argument>
+        </arguments>
+    </type>
 
     <!-- Payment Method: Bancontact - Mrcash-->
     <!-- Mrcash Payment Method Facade configuration -->

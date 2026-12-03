@@ -41,6 +41,11 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
     private const RATE_LIMIT_SCOPE = 'hostedfields';
 
     /**
+     * Bancontact has its own token budget, so it never uses up the credit cards' one
+     */
+    private const RATE_LIMIT_SCOPE_BANCONTACT = 'hostedfields_bancontact';
+
+    /**
      * Request parameter naming the payment method the fields are for; empty means the credit cards
      */
     public const PAYMENT_METHOD_PARAM = 'payment_method';
@@ -250,7 +255,8 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
 
         $result = $this->resultJsonFactory->create();
 
-        if (!$this->requestGuard->consumeRateLimit(self::RATE_LIMIT_SCOPE)) {
+        $rateLimitScope = $this->isBancontactRequest() ? self::RATE_LIMIT_SCOPE_BANCONTACT : self::RATE_LIMIT_SCOPE;
+        if (!$this->requestGuard->consumeRateLimit($rateLimitScope)) {
             $this->logger->addDebug('[Hosted Fields] Token proxy: rate limit exceeded');
             return $result->setHttpResponseCode(429)->setData([
                 'error' => true,

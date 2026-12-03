@@ -137,6 +137,8 @@ define(
             initHostedFieldsContainer: function () {
                 this.removeHostedFieldIframes();
                 this.isHostedFieldsValid(false);
+                this.oauthTokenError('');
+                this.paymentError('');
                 this.getOAuthToken();
             },
 
@@ -145,6 +147,17 @@ define(
              */
             async getOAuthToken() {
                 const generation = ++this.hostedFieldsGeneration;
+
+                // Forget the previous session: until this one is mounted nothing can be submitted through it.
+                // Its refresh timer and pending field messages are cancelled with it.
+                clearTimeout(this.tokenRefreshTimer);
+                if (this.hostedFieldsErrorGate) {
+                    this.hostedFieldsErrorGate.reset();
+                }
+                this.sdkClient = null;
+                this.hostedFieldsErrorGate = null;
+                this.tokenExpiresAt = null;
+                this.isHostedFieldsValid(false);
 
                 try {
                     const response = await $.ajax({
@@ -249,7 +262,7 @@ define(
             },
 
             clearFields: function () {
-                if (!this.isResetting()) {
+                if (!this.isResetting() && !this.isSubmitting()) {
                     this.resetHostedFields($.mage.__('Payment form has been cleared.'));
                 }
 
@@ -437,9 +450,9 @@ define(
             },
 
             async placeHostedFieldsOrder() {
-                // The button is only styled as disabled: one submission at a time, and only while Magento
-                // allows placing an order (e.g. a billing address is set).
-                if (this.isSubmitting() || !this.isPlaceOrderActionAllowed()) {
+                // The button is only styled as disabled: one submission at a time, not while the fields are
+                // being (re)loaded, and only while Magento allows placing an order (e.g. a billing address is set).
+                if (this.isSubmitting() || this.isResetting() || !this.isPlaceOrderActionAllowed()) {
                     return;
                 }
 
@@ -447,7 +460,7 @@ define(
                     this.hostedFieldsErrorGate.showAll();
                 }
 
-                if (!this.sdkClient || !this.sdkClient.formIsValid()) {
+                if (!this.sdkClient || !this.isHostedFieldsValid() || !this.sdkClient.formIsValid()) {
                     return;
                 }
 
@@ -489,11 +502,10 @@ define(
                 const mode = this.checkoutMode();
                 const additionalData = {};
 
+                // Always sent, so a mode left on a restored quote by an earlier attempt is replaced.
+                additionalData.client_side_mode = mode;
                 if (mode === MODE_HOSTED_FIELDS) {
-                    additionalData.client_side_mode = MODE_HOSTED_FIELDS;
                     additionalData.customer_encrypteddata = this.sessionToken;
-                } else if (mode === MODE_QR_CODE) {
-                    additionalData.client_side_mode = MODE_QR_CODE;
                 }
 
                 return {

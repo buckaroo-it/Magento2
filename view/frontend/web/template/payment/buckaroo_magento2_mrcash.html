@@ -42,7 +42,7 @@
                 <input type="radio"
                        class="radio"
                        name="payment[buckaroo_magento2_mrcash][checkout_mode]"
-                       data-bind="attr: {id: 'buckaroo_magento2_mrcash_mode_' + value, value: value}, checked: $parent.checkoutMode">
+                       data-bind="attr: {id: 'buckaroo_magento2_mrcash_mode_' + value, value: value}, checked: $parent.checkoutMode, disable: $parent.isSubmitting()">
                 <label class="label" data-bind="attr: {for: 'buckaroo_magento2_mrcash_mode_' + value}">
                     <span data-bind="text: label"></span>
                 </label>
