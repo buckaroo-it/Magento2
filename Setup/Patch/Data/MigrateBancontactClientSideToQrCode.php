@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Setup\Patch\Data;
 
+use Magento\Config\App\Config\Source\EnvironmentConfigSource;
 use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Setup\ModuleDataSetupInterface;
@@ -29,9 +30,10 @@ use Magento\Store\Api\WebsiteRepositoryInterface;
  * QR code setting, unless that scope already has one. Hosted Fields stays off: it needs its own credentials, so a
  * merchant switches it on knowingly.
  *
- * Client Side may be saved in the database or kept in app/etc/config.php or env.php (pipeline deployments). A value
- * in those files wins over the database, as it does at runtime. The files are never written: the QR code setting is
- * saved in the database, and the old Client Side entry in a file is left unused.
+ * Client Side may be saved in the database, kept in app/etc/config.php or env.php, or set through CONFIG__...
+ * environment variables (pipeline and cloud deployments). As at runtime, an environment variable wins over the files
+ * and the files win over the database. Files and variables are never written: the QR code setting is saved in the
+ * database, and an old Client Side entry there is left unused.
  */
 class MigrateBancontactClientSideToQrCode implements DataPatchInterface
 {
@@ -53,6 +55,11 @@ class MigrateBancontactClientSideToQrCode implements DataPatchInterface
     private $deploymentConfig;
 
     /**
+     * @var EnvironmentConfigSource
+     */
+    private $environmentConfig;
+
+    /**
      * @var WebsiteRepositoryInterface
      */
     private $websiteRepository;
@@ -65,17 +72,20 @@ class MigrateBancontactClientSideToQrCode implements DataPatchInterface
     /**
      * @param ModuleDataSetupInterface   $moduleDataSetup
      * @param DeploymentConfig           $deploymentConfig
+     * @param EnvironmentConfigSource    $environmentConfig
      * @param WebsiteRepositoryInterface $websiteRepository
      * @param StoreRepositoryInterface   $storeRepository
      */
     public function __construct(
         ModuleDataSetupInterface $moduleDataSetup,
         DeploymentConfig $deploymentConfig,
+        EnvironmentConfigSource $environmentConfig,
         WebsiteRepositoryInterface $websiteRepository,
         StoreRepositoryInterface $storeRepository
     ) {
         $this->moduleDataSetup = $moduleDataSetup;
         $this->deploymentConfig = $deploymentConfig;
+        $this->environmentConfig = $environmentConfig;
         $this->websiteRepository = $websiteRepository;
         $this->storeRepository = $storeRepository;
     }
@@ -90,22 +100,24 @@ class MigrateBancontactClientSideToQrCode implements DataPatchInterface
         $connection = $this->moduleDataSetup->getConnection();
         $configTable = $this->moduleDataSetup->getTable('core_config_data');
 
-        // Scopes that already have a QR code setting, in the database or in the files.
-        $alreadySet = $this->getFileValues(self::NEW_PATH);
+        $deployed = $this->getDeployedConfig();
+
+        // Scopes that already have a QR code setting, in the database, the files or the environment.
+        $alreadySet = $this->getDeployedValues($deployed, self::NEW_PATH);
         foreach ($connection->fetchAll(
             $connection->select()->from($configTable, ['scope', 'scope_id'])->where('path = ?', self::NEW_PATH)
         ) as $row) {
             $alreadySet[$row['scope'] . '/' . (int)$row['scope_id']] = true;
         }
 
-        // Client Side per scope: the database value, overridden by a value in the files.
+        // Client Side per scope: the database value, overridden by the files and the environment.
         $clientSide = [];
         foreach ($connection->fetchAll(
             $connection->select()->from($configTable, ['scope', 'scope_id', 'value'])->where('path = ?', self::OLD_PATH)
         ) as $row) {
             $clientSide[$row['scope'] . '/' . (int)$row['scope_id']] = $row['value'];
         }
-        $clientSide = $this->getFileValues(self::OLD_PATH) + $clientSide;
+        $clientSide = $this->getDeployedValues($deployed, self::OLD_PATH) + $clientSide;
 
         $newRows = [];
         foreach ($clientSide as $scopeKey => $value) {
@@ -133,31 +145,43 @@ class MigrateBancontactClientSideToQrCode implements DataPatchInterface
     }
 
     /**
-     * Values of a config path in app/etc/config.php and env.php, keyed by "scope/scope id"
+     * System config from app/etc/config.php and env.php, overridden by CONFIG__... environment variables
+     *
+     * @return array
+     */
+    private function getDeployedConfig(): array
+    {
+        $files = $this->deploymentConfig->get('system');
+        $environment = $this->environmentConfig->get();
+
+        return array_replace_recursive(
+            is_array($files) ? $files : [],
+            is_array($environment) ? $environment : []
+        );
+    }
+
+    /**
+     * Values of a config path in the deployed config, keyed by "scope/scope id"
      *
      * Websites and store views are keyed by code there; unknown codes are skipped.
      *
+     * @param array  $deployed
      * @param string $path
      *
      * @return array<string, mixed>
      */
-    private function getFileValues(string $path): array
+    private function getDeployedValues(array $deployed, string $path): array
     {
         $values = [];
 
-        $default = $this->deploymentConfig->get('system/' . self::SCOPE_DEFAULT . '/' . $path);
+        $default = $this->getPathValue($deployed[self::SCOPE_DEFAULT] ?? null, $path);
         if ($default !== null) {
             $values[self::SCOPE_DEFAULT . '/0'] = $default;
         }
 
         foreach ([self::SCOPE_WEBSITES, self::SCOPE_STORES] as $scope) {
-            $scopes = $this->deploymentConfig->get('system/' . $scope);
-            if (!is_array($scopes)) {
-                continue;
-            }
-
-            foreach (array_keys($scopes) as $code) {
-                $value = $this->deploymentConfig->get('system/' . $scope . '/' . $code . '/' . $path);
+            foreach ((array)($deployed[$scope] ?? []) as $code => $config) {
+                $value = $this->getPathValue($config, $path);
                 $scopeId = $value === null ? null : $this->getScopeId($scope, (string)$code);
                 if ($scopeId !== null) {
                     $values[$scope . '/' . $scopeId] = $value;
@@ -166,6 +190,26 @@ class MigrateBancontactClientSideToQrCode implements DataPatchInterface
         }
 
         return $values;
+    }
+
+    /**
+     * Value of a slash-separated path in a nested config array
+     *
+     * @param mixed  $config
+     * @param string $path
+     *
+     * @return mixed
+     */
+    private function getPathValue($config, string $path)
+    {
+        foreach (explode('/', $path) as $key) {
+            if (!is_array($config) || !array_key_exists($key, $config)) {
+                return null;
+            }
+            $config = $config[$key];
+        }
+
+        return $config;
     }
 
     /**

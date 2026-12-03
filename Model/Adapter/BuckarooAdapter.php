@@ -266,7 +266,7 @@ class BuckarooAdapter
         // Prefer the order billing-country culture; fall back to the order store's locale.
         $culture = $cultureOverride ?? str_replace('_', '-', $this->getStoreLocale($orderStoreId));
 
-        $this->buckaroo = new BuckarooClient(new DefaultConfig(
+        $this->buckaroo = $this->createSdkClient(new DefaultConfig(
             $this->encryptor->decrypt($configProviderAccount->getMerchantKey($storeId)),
             $this->encryptor->decrypt($configProviderAccount->getSecretKey($storeId)),
             $clientMode,
@@ -513,6 +513,18 @@ class BuckarooAdapter
         $methodCode = $this->paymentMethodCodeResolver->resolve($paymentMethod);
 
         return $methodCode === null ? $paymentMethod : str_replace('buckaroo_magento2_', '', $methodCode);
+    }
+
+    /**
+     * Create the Buckaroo SDK client for a configuration
+     *
+     * @param DefaultConfig $config
+     *
+     * @return BuckarooClient
+     */
+    protected function createSdkClient(DefaultConfig $config): BuckarooClient
+    {
+        return new BuckarooClient($config);
     }
 
     /**

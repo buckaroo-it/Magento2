@@ -109,7 +109,7 @@
                         click: placeOrder,
                         attr: {title: $t('Place Order')},
                         enable: (getCode() == isChecked()),
-                        css: {disabled: !isPlaceOrderActionAllowed() }
+                        css: {disabled: !isPlaceOrderActionAllowed() || !canPlaceBancontactOrder()}
                         "
                         disabled>
                     <span data-bind="i18n: 'Place Order'"></span>

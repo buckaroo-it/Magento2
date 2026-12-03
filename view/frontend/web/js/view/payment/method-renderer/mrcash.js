@@ -68,6 +68,7 @@ define(
                 this.paymentError = ko.observable('');
                 this.isHostedFieldsValid = ko.observable(false);
                 this.isResetting = ko.observable(false);
+                this.isSubmitting = ko.observable(false);
 
                 this.checkoutMode(this.getCheckoutModes()[0].value);
 
@@ -75,13 +76,14 @@ define(
                     return this.checkoutMode() === MODE_HOSTED_FIELDS;
                 }, this);
 
-                // The pay button waits for valid card details only in the Hosted Fields mode.
-                ko.computed(function () {
-                    var blocked = this.isHostedFieldsMode() && !this.isHostedFieldsValid();
-
-                    if (this.isChecked() === this.getCode()) {
-                        this.isPlaceOrderActionAllowed(!blocked);
-                    }
+                /*
+                 * Bancontact's own condition for its Place Order button, on top of Magento's shared
+                 * isPlaceOrderActionAllowed (billing address, order in progress): valid card details in the
+                 * Hosted Fields mode and no submission in progress. The shared observable is left to Magento,
+                 * so nothing leaks into the other payment methods.
+                 */
+                this.canPlaceBancontactOrder = ko.computed(function () {
+                    return !(this.isHostedFieldsMode() && !this.isHostedFieldsValid()) && !this.isSubmitting();
                 }, this);
 
                 return this;
@@ -382,6 +384,12 @@ define(
             },
 
             async placeHostedFieldsOrder() {
+                // The button is only styled as disabled: one submission at a time, and only while Magento
+                // allows placing an order (e.g. a billing address is set).
+                if (this.isSubmitting() || !this.isPlaceOrderActionAllowed()) {
+                    return;
+                }
+
                 if (this.hostedFieldsErrorGate) {
                     this.hostedFieldsErrorGate.showAll();
                 }
@@ -394,10 +402,11 @@ define(
                     return;
                 }
 
-                this.isPlaceOrderActionAllowed(false);
+                this.isSubmitting(true);
 
                 if (Date.now() > this.tokenExpiresAt) {
                     await this.resetHostedFields($.mage.__('Session expired, please try again.'));
+                    this.isSubmitting(false);
                     return;
                 }
 
@@ -409,12 +418,15 @@ define(
                     this.sessionToken = token;
                 } catch (error) {
                     await this.resetHostedFields($.mage.__('Payment processing failed. Please try again.'));
+                    this.isSubmitting(false);
                     return;
                 }
 
+                // On success the shopper is redirected, so the flag stays set.
                 $.when(placeOrderAction(this.getData(), this.redirectAfterPlaceOrder, this.messageContainer))
                     .fail(async () => {
                         await this.resetHostedFields();
+                        this.isSubmitting(false);
                     })
                     .done(this.afterPlaceOrder.bind(this));
             },

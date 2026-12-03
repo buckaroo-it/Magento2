@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Buckaroo\Magento2\Test\Unit\Setup\Patch\Data;
 
 use Buckaroo\Magento2\Setup\Patch\Data\MigrateBancontactClientSideToQrCode;
+use Magento\Config\App\Config\Source\EnvironmentConfigSource;
 use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
@@ -103,6 +104,39 @@ class MigrateBancontactClientSideToQrCodeTest extends TestCase
         ])->apply();
     }
 
+    /**
+     * CONFIG__DEFAULT__PAYMENT__BUCKAROO_MAGENTO2_MRCASH__CLIENT_SIDE and friends are migrated too,
+     * and an environment variable wins over the files and the database.
+     */
+    public function testMigratesClientSideSetThroughEnvironmentVariables(): void
+    {
+        $connection = $this->createConnection([], [['scope' => 'websites', 'scope_id' => '2', 'value' => '0']]);
+
+        $connection->expects($this->once())->method('insertMultiple')->with('core_config_data', [
+            ['scope' => 'default', 'scope_id' => 0, 'path' => self::NEW, 'value' => '1'],
+            ['scope' => 'websites', 'scope_id' => 2, 'path' => self::NEW, 'value' => '1'],
+        ]);
+
+        $this->createPatch(
+            $connection,
+            ['default' => ['payment' => ['buckaroo_magento2_mrcash' => ['client_side' => '0']]]],
+            [
+                'default'  => ['payment' => ['buckaroo_magento2_mrcash' => ['client_side' => '1']]],
+                'websites' => ['base' => ['payment' => ['buckaroo_magento2_mrcash' => ['client_side' => '1']]]],
+            ]
+        )->apply();
+    }
+
+    public function testKeepsAQrCodeSettingSetThroughAnEnvironmentVariable(): void
+    {
+        $connection = $this->createConnection([], [['scope' => 'default', 'scope_id' => '0', 'value' => '1']]);
+        $connection->expects($this->never())->method('insertMultiple');
+
+        $this->createPatch($connection, [], [
+            'default' => ['payment' => ['buckaroo_magento2_mrcash' => ['qr_code' => '0']]],
+        ])->apply();
+    }
+
     public function testHasNoDependenciesOrAliases(): void
     {
         $this->assertSame([], MigrateBancontactClientSideToQrCode::getDependencies());
@@ -153,12 +187,16 @@ class MigrateBancontactClientSideToQrCodeTest extends TestCase
 
     /**
      * @param AdapterInterface $connection
-     * @param array            $system     the "system" section of app/etc/config.php and env.php
+     * @param array            $system      the "system" section of app/etc/config.php and env.php
+     * @param array            $environment config set through CONFIG__... environment variables
      *
      * @return MigrateBancontactClientSideToQrCode
      */
-    private function createPatch(AdapterInterface $connection, array $system = []): MigrateBancontactClientSideToQrCode
-    {
+    private function createPatch(
+        AdapterInterface $connection,
+        array $system = [],
+        array $environment = []
+    ): MigrateBancontactClientSideToQrCode {
         $setup = $this->createMock(ModuleDataSetupInterface::class);
         $setup->method('getConnection')->willReturn($connection);
         $setup->method('getTable')->willReturnArgument(0);
@@ -195,6 +233,9 @@ class MigrateBancontactClientSideToQrCodeTest extends TestCase
             return $store;
         });
 
-        return new MigrateBancontactClientSideToQrCode($setup, $deploymentConfig, $websites, $stores);
+        $environmentConfig = $this->createMock(EnvironmentConfigSource::class);
+        $environmentConfig->method('get')->willReturn($environment);
+
+        return new MigrateBancontactClientSideToQrCode($setup, $deploymentConfig, $environmentConfig, $websites, $stores);
     }
 }
