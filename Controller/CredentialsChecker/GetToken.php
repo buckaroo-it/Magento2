@@ -162,16 +162,18 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
     }
 
     /**
-     * Retrieve the Hosted Fields client ID.
+     * Retrieve the Hosted Fields client ID; Bancontact may have its own, see Mrcash::getHostedFieldsCredentials().
      *
      * @return string|null
      */
     protected function getHostedFieldsClientId()
     {
         try {
-            return $this->encryptor->decrypt(
-                $this->configProviderCreditcard->getHostedFieldsClientId($this->store)
-            );
+            return $this->encryptor->decrypt((string)(
+                $this->isBancontactRequest()
+                    ? ($this->configProviderMrcash->getHostedFieldsCredentials($this->store)['client_id'] ?? '')
+                    : $this->configProviderCreditcard->getHostedFieldsClientId($this->store)
+            ));
         } catch (\Exception $e) {
             $this->logger->addError('Error decrypting Hosted Fields fields: ' . $e->getMessage());
             return null;
@@ -179,20 +181,32 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
     }
 
     /**
-     * Retrieve the Hosted Fields client secret.
+     * Retrieve the Hosted Fields client secret; Bancontact may have its own.
      *
      * @return string|null
      */
     protected function getHostedFieldsClientSecret()
     {
         try {
-            return $this->encryptor->decrypt(
-                $this->configProviderCreditcard->getHostedFieldsClientSecret($this->store)
-            );
+            return $this->encryptor->decrypt((string)(
+                $this->isBancontactRequest()
+                    ? ($this->configProviderMrcash->getHostedFieldsCredentials($this->store)['client_secret'] ?? '')
+                    : $this->configProviderCreditcard->getHostedFieldsClientSecret($this->store)
+            ));
         } catch (\Exception $e) {
             $this->logger->addError('Error decrypting Hosted Fields fields: ' . $e->getMessage());
             return null;
         }
+    }
+
+    /**
+     * Whether the token is requested for the Bancontact Hosted Fields
+     *
+     * @return bool
+     */
+    private function isBancontactRequest(): bool
+    {
+        return $this->getRequest()->getParam(self::PAYMENT_METHOD_PARAM) === Mrcash::CODE;
     }
 
     /**
@@ -205,7 +219,7 @@ class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActio
      */
     protected function getAllowedIssuers()
     {
-        if ($this->getRequest()->getParam(self::PAYMENT_METHOD_PARAM) === Mrcash::CODE) {
+        if ($this->isBancontactRequest()) {
             return $this->configProviderMrcash->isHostedFieldsEnabled($this->store)
                 ? [Mrcash::HOSTED_FIELDS_SERVICE]
                 : null;

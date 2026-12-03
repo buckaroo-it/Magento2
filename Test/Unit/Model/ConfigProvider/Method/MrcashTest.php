@@ -201,22 +201,12 @@ class MrcashTest extends BaseTest
      * @param bool $expected
      */
     #[DataProvider('hostedFieldsEnabledProvider')]
-    public function testHostedFieldsNeedTheSettingAndTheCredentials(int $setting, bool $hasCredentials, bool $expected)
+    public function testHostedFieldsNeedTheSettingAndCredentials(int $setting, bool $hasCredentials, bool $expected)
     {
-        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
-        $scopeConfigMock->method('getValue')->willReturnMap([
-            [
-                $this->getPaymentMethodConfigPath(Mrcash::CODE, Mrcash::XPATH_MRCASH_HOSTED_FIELDS),
-                ScopeInterface::SCOPE_STORE,
-                3,
-                $setting
-            ],
-        ]);
-
-        $creditcards = $this->createMock(Creditcards::class);
-        $creditcards->method('hasHostedFieldsCredentials')->with(3)->willReturn($hasCredentials);
-
-        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock, 'creditcardsConfig' => $creditcards]);
+        $instance = $this->createCredentialsInstance(
+            ['hosted_fields' => $setting],
+            $hasCredentials ? ['enc-cc-id', 'enc-cc-secret'] : [null, null]
+        );
 
         $this->assertSame($expected, $instance->isHostedFieldsEnabled(3));
     }
@@ -228,6 +218,75 @@ class MrcashTest extends BaseTest
             'enabled without credentials' => [1, false, false],
             'disabled'                    => [0, true, false],
         ];
+    }
+
+    /**
+     * Bancontact's own pair when complete, otherwise the complete Credit and Debit Card pair; never a mix.
+     *
+     * @param array      $own
+     * @param array      $creditcards
+     * @param array|null $expected
+     */
+    #[DataProvider('credentialsProvider')]
+    public function testHostedFieldsCredentialsFallBackToTheCreditCardOnes(array $own, array $creditcards, ?array $expected)
+    {
+        $instance = $this->createCredentialsInstance($own, $creditcards);
+
+        $this->assertSame($expected, $instance->getHostedFieldsCredentials(3));
+    }
+
+    public static function credentialsProvider(): array
+    {
+        $ownPair = ['hosted_fields_client_id' => 'enc-bc-id', 'hosted_fields_client_secret' => 'enc-bc-secret'];
+        $ccPair = ['enc-cc-id', 'enc-cc-secret'];
+
+        return [
+            'own pair' => [$ownPair, $ccPair, ['client_id' => 'enc-bc-id', 'client_secret' => 'enc-bc-secret']],
+            'own pair without credit cards' => [
+                $ownPair, [null, null], ['client_id' => 'enc-bc-id', 'client_secret' => 'enc-bc-secret']
+            ],
+            'none of its own' => [[], $ccPair, ['client_id' => 'enc-cc-id', 'client_secret' => 'enc-cc-secret']],
+            'only own id' => [
+                ['hosted_fields_client_id' => 'enc-bc-id'], $ccPair,
+                ['client_id' => 'enc-cc-id', 'client_secret' => 'enc-cc-secret']
+            ],
+            'only own secret' => [
+                ['hosted_fields_client_secret' => 'enc-bc-secret'], $ccPair,
+                ['client_id' => 'enc-cc-id', 'client_secret' => 'enc-cc-secret']
+            ],
+            'incomplete credit cards' => [[], ['enc-cc-id', ''], null],
+            'nothing'                 => [[], [null, null], null],
+        ];
+    }
+
+    /**
+     * Bancontact config read for store 3, and Credit and Debit Card credentials for that store.
+     *
+     * @param array $mrcashValues  Bancontact fields => value
+     * @param array $creditcards   [client id, client secret]
+     *
+     * @return Mrcash
+     */
+    private function createCredentialsInstance(array $mrcashValues, array $creditcards): Mrcash
+    {
+        $map = [];
+        foreach (['hosted_fields', 'hosted_fields_client_id', 'hosted_fields_client_secret'] as $field) {
+            $map[] = [
+                $this->getPaymentMethodConfigPath(Mrcash::CODE, $field),
+                ScopeInterface::SCOPE_STORE,
+                3,
+                $mrcashValues[$field] ?? ($field === 'hosted_fields' ? 1 : null)
+            ];
+        }
+
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->method('getValue')->willReturnMap($map);
+
+        $creditcardsMock = $this->createMock(Creditcards::class);
+        $creditcardsMock->method('getHostedFieldsClientId')->with(3)->willReturn($creditcards[0]);
+        $creditcardsMock->method('getHostedFieldsClientSecret')->with(3)->willReturn($creditcards[1]);
+
+        return $this->getInstance(['scopeConfig' => $scopeConfigMock, 'creditcardsConfig' => $creditcardsMock]);
     }
 
     /**
@@ -275,7 +334,8 @@ class MrcashTest extends BaseTest
 
         $styling = ['textColor' => '#111111', 'borderRadius' => '2px'];
         $creditcards = $this->createMock(Creditcards::class);
-        $creditcards->method('hasHostedFieldsCredentials')->willReturn(true);
+        $creditcards->method('getHostedFieldsClientId')->willReturn('enc-cc-id');
+        $creditcards->method('getHostedFieldsClientSecret')->willReturn('enc-cc-secret');
         $creditcards->method('getHostedFieldsStyling')->willReturn($styling);
         $creditcards->method('getPlaceholderCardholderName')->willReturn('Name');
         $creditcards->method('getPlaceholderExpiryDate')->willReturn('MM/YY');

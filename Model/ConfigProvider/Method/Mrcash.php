@@ -35,6 +35,12 @@ class Mrcash extends AbstractConfigProvider
     public const XPATH_MRCASH_HOSTED_FIELDS = 'hosted_fields';
 
     /**
+     * Bancontact's own Hosted Fields credentials (encrypted); empty means those of Credit and Debit Cards
+     */
+    public const XPATH_MRCASH_HOSTED_FIELDS_CLIENT_ID = 'hosted_fields_client_id';
+    public const XPATH_MRCASH_HOSTED_FIELDS_CLIENT_SECRET = 'hosted_fields_client_secret';
+
+    /**
      * Shoppers can choose to pay by scanning a Bancontact QR code on a store page
      */
     public const XPATH_MRCASH_QR_CODE = 'qr_code';
@@ -127,19 +133,58 @@ class Mrcash extends AbstractConfigProvider
     }
 
     /**
-     * Hosted Fields are used when enabled for Bancontact and the Hosted Fields credentials are set
+     * Hosted Fields are used when enabled for Bancontact and Hosted Fields credentials are set
      *
-     * The credentials are shared with the Credit and Debit Card Hosted Fields. Without them the
-     * fields cannot load, so Bancontact keeps the standard redirect.
+     * Without credentials the fields cannot load, so Bancontact keeps the standard redirect.
      *
-     * @param null|int|string $store
+     * @param null|int|string|\Magento\Store\Api\Data\StoreInterface $store
      *
      * @return bool
      */
     public function isHostedFieldsEnabled($store = null): bool
     {
         return (bool)$this->getMethodConfigValue(self::XPATH_MRCASH_HOSTED_FIELDS, $store)
-            && $this->creditcardsConfig->hasHostedFieldsCredentials($store);
+            && $this->getHostedFieldsCredentials($store) !== null;
+    }
+
+    /**
+     * Encrypted Hosted Fields credentials for Bancontact
+     *
+     * Bancontact's own Client ID and Client Secret when both are set, otherwise those of Credit and
+     * Debit Cards when both are set there. A pair is never mixed across the two methods.
+     *
+     * @param null|int|string|\Magento\Store\Api\Data\StoreInterface $store
+     *
+     * @return array{client_id: string, client_secret: string}|null
+     */
+    public function getHostedFieldsCredentials($store = null): ?array
+    {
+        $own = $this->credentialPair(
+            $this->getMethodConfigValue(self::XPATH_MRCASH_HOSTED_FIELDS_CLIENT_ID, $store),
+            $this->getMethodConfigValue(self::XPATH_MRCASH_HOSTED_FIELDS_CLIENT_SECRET, $store)
+        );
+
+        return $own ?? $this->credentialPair(
+            $this->creditcardsConfig->getHostedFieldsClientId($store),
+            $this->creditcardsConfig->getHostedFieldsClientSecret($store)
+        );
+    }
+
+    /**
+     * A credential pair, or null unless both values are set
+     *
+     * @param mixed $clientId
+     * @param mixed $clientSecret
+     *
+     * @return array{client_id: string, client_secret: string}|null
+     */
+    private function credentialPair($clientId, $clientSecret): ?array
+    {
+        if (empty($clientId) || empty($clientSecret)) {
+            return null;
+        }
+
+        return ['client_id' => (string)$clientId, 'client_secret' => (string)$clientSecret];
     }
 
     /**

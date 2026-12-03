@@ -152,19 +152,6 @@ class Creditcards extends AbstractConfigProvider
     }
 
     /**
-     * Whether both Hosted Fields credentials are configured
-     *
-     * @param null|int|string $store
-     *
-     * @return bool
-     */
-    public function hasHostedFieldsCredentials($store = null): bool
-    {
-        return !empty($this->getHostedFieldsClientId($store))
-            && !empty($this->getHostedFieldsClientSecret($store));
-    }
-
-    /**
      * Get the list of configured creditcard issuers.
      *
      * @return array

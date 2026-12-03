@@ -78,9 +78,30 @@
 
             <field id="hosted_fields" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Hosted Fields</label>
-                <comment><![CDATA[Let customers enter their Bancontact card details in the checkout through Buckaroo Hosted Fields. Uses the Hosted Fields Client ID, Client Secret, placeholders and styling configured under Credit and Debit Cards. Without those credentials, or when disabled, customers are redirected to Buckaroo.]]></comment>
+                <comment><![CDATA[Let customers enter their Bancontact card details in the checkout through Buckaroo Hosted Fields. The fields use the placeholders and styling of Credit and Debit Cards (Hosted Fields). When disabled, customers are redirected to Buckaroo.]]></comment>
                 <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                 <config_path>payment/buckaroo_magento2_mrcash/hosted_fields</config_path>
+            </field>
+
+            <field id="hosted_fields_client_id" translate="label comment tooltip" type="obscure" sortOrder="12" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Hosted Fields Client ID</label>
+                <comment><![CDATA[Your Buckaroo Hosted Fields Client ID, from the Buckaroo Plaza at → Settings → <a href="https://plaza.buckaroo.nl/Configuration/TokenApi/Applications" target="_blank">Token registration</a>. Leave the Client ID and Client Secret empty to use the ones of Credit and Debit Cards (Hosted Fields).]]></comment>
+                <tooltip>Without a Client ID and Client Secret, here or under Credit and Debit Cards, customers are redirected to Buckaroo to pay with Bancontact.</tooltip>
+                <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                <config_path>payment/buckaroo_magento2_mrcash/hosted_fields_client_id</config_path>
+                <depends>
+                    <field id="hosted_fields">1</field>
+                </depends>
+            </field>
+
+            <field id="hosted_fields_client_secret" translate="label comment" type="obscure" sortOrder="14" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Hosted Fields Client Secret</label>
+                <comment><![CDATA[Your Buckaroo Hosted Fields Client Secret, from the same Token registration as the Client ID.]]></comment>
+                <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                <config_path>payment/buckaroo_magento2_mrcash/hosted_fields_client_secret</config_path>
+                <depends>
+                    <field id="hosted_fields">1</field>
+                </depends>
             </field>
 
             <field id="qr_code" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">

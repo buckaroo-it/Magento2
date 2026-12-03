@@ -127,11 +127,56 @@ class GetTokenTest extends BaseTest
 
         $mrcash = $this->createMock(Mrcash::class);
         $mrcash->expects($this->once())->method('isHostedFieldsEnabled')->willReturn(true);
+        $mrcash->method('getHostedFieldsCredentials')
+            ->willReturn(['client_id' => 'enc-client-id', 'client_secret' => 'enc-client-secret']);
 
         $this->buildInstance($this->createGuardMock(true), $tokenClient, null, Mrcash::CODE, $mrcash)->execute();
 
         $this->assertFalse($this->capturedData['error']);
         $this->assertSame(['BancontactMrCash'], $this->capturedData['data']['issuers']);
+    }
+
+    /**
+     * A Bancontact token is minted with Bancontact's credentials, not the Credit and Debit Card ones.
+     */
+    public function testBancontactTokenUsesTheBancontactCredentials(): void
+    {
+        $tokenClient = $this->createMock(HostedFieldsTokenClient::class);
+        $tokenClient->expects($this->once())
+            ->method('fetchToken')
+            ->with('bancontact-id', 'bancontact-secret')
+            ->willReturn(['access_token' => 'token', 'expires_in' => 840]);
+
+        $mrcash = $this->createMock(Mrcash::class);
+        $mrcash->method('isHostedFieldsEnabled')->willReturn(true);
+        $mrcash->method('getHostedFieldsCredentials')
+            ->willReturn(['client_id' => 'enc-bc-id', 'client_secret' => 'enc-bc-secret']);
+
+        $encryptor = $this->createMock(EncryptorInterface::class);
+        $encryptor->method('decrypt')->willReturnCallback(static function ($value) {
+            return ['enc-bc-id' => 'bancontact-id', 'enc-bc-secret' => 'bancontact-secret'][$value] ?? 'card-credential';
+        });
+
+        $this->buildInstance($this->createGuardMock(true), $tokenClient, $encryptor, Mrcash::CODE, $mrcash)->execute();
+
+        $this->assertFalse($this->capturedData['error']);
+    }
+
+    /**
+     * Without any Bancontact credentials no token is requested.
+     */
+    public function testBancontactRequestWithoutCredentialsIsRefused(): void
+    {
+        $tokenClient = $this->createMock(HostedFieldsTokenClient::class);
+        $tokenClient->expects($this->never())->method('fetchToken');
+
+        $mrcash = $this->createMock(Mrcash::class);
+        $mrcash->method('isHostedFieldsEnabled')->willReturn(false);
+        $mrcash->method('getHostedFieldsCredentials')->willReturn(null);
+
+        $this->buildInstance($this->createGuardMock(true), $tokenClient, null, Mrcash::CODE, $mrcash)->execute();
+
+        $this->assertSame(400, $this->capturedCode);
     }
 
     /**

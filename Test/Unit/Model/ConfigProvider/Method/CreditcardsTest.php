@@ -186,34 +186,6 @@ class CreditcardsTest extends BaseTest
         $this->assertEquals($expected, $result);
     }
 
-    /**
-     * @param mixed $clientId
-     * @param mixed $clientSecret
-     * @param bool  $expected
-     */
-    #[DataProvider('hostedFieldsCredentialsProvider')]
-    public function testHostedFieldsCredentialsNeedBothValues($clientId, $clientSecret, bool $expected)
-    {
-        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
-        $scopeConfigMock->method('getValue')->willReturnMap([
-            [Creditcards::XPATH_CREDITCARDS_HOSTED_FIELDS_CLIENT_ID, ScopeInterface::SCOPE_STORE, 4, $clientId],
-            [Creditcards::XPATH_CREDITCARDS_HOSTED_FIELDS_CLIENT_SECRET, ScopeInterface::SCOPE_STORE, 4, $clientSecret],
-        ]);
-
-        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
-
-        $this->assertSame($expected, $instance->hasHostedFieldsCredentials(4));
-    }
-
-    public static function hostedFieldsCredentialsProvider(): array
-    {
-        return [
-            'both set'       => ['id', 'secret', true],
-            'id missing'     => [null, 'secret', false],
-            'secret missing' => ['id', '', false],
-        ];
-    }
-
     public function testHostedFieldsStylingIsReadForTheGivenStore()
     {
         $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();

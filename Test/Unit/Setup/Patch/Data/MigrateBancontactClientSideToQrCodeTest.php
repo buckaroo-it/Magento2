@@ -47,7 +47,8 @@ class MigrateBancontactClientSideToQrCodeTest extends TestCase
         ]);
         $connection->expects($this->once())->method('delete')->with('core_config_data', ['path = ?' => self::OLD]);
 
-        $this->createPatch($connection)->apply();
+        $patch = $this->createPatch($connection);
+        $this->assertSame($patch, $patch->apply());
     }
 
     public function testInsertsNothingWithoutAClientSideSetting(): void
