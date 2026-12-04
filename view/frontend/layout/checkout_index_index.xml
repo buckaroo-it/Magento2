@@ -17,10 +17,19 @@
         <css src="Buckaroo_Magento2::css/credit-cards.css" />
         <css src="Buckaroo_Magento2::css/styles.css" />
         <css src="https://checkout.buckaroo.nl/api/buckaroosdk/css" src_type="url"/>
-        <script src="https://applepay.cdn-apple.com/jsapi/1.latest/apple-pay-sdk.js" src_type="url"/>
     </head>
 
     <body>
+        <referenceBlock name="head.additional">
+            <block class="Magento\Framework\View\Element\Template" name="buckaroo_magento2.applepay.sdk"
+                   template="Buckaroo_Magento2::applepay/sdk.phtml">
+                <arguments>
+                    <argument name="view_model" xsi:type="object">Buckaroo\Magento2\ViewModel\ApplepaySdk</argument>
+                    <argument name="page" xsi:type="string">Checkout</argument>
+                </arguments>
+            </block>
+        </referenceBlock>
+
         <referenceBlock name="content">
             <block class="Buckaroo\Magento2\Block\Frontend\ThemeBodyClass" name="buckaroo.theme-body-class" />
         </referenceBlock>

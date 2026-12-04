@@ -117,27 +117,7 @@ class Applepay extends Template implements ShortcutInterface
      */
     public function canShowButton($page): bool
     {
-        if (!$this->isModuleActive()) {
-            return false;
-        }
-
-        $availableButtons = $this->applepayConfigProvider->getAvailableButtons();
-        if (!in_array($page, $availableButtons, true)) {
-            return false;
-        }
-
-        if (!$this->applepayConfigProvider->isApplePayEnabled()) {
-            return false;
-        }
-
-        if (in_array($page, ['Product', 'Cart'], true)) {
-            $integrationMode = $this->applepayConfigProvider->getIntegrationMode();
-            if ($integrationMode === '1' || $integrationMode === 1) {
-                return false;
-            }
-        }
-
-        return true;
+        return $this->applepayConfigProvider->isButtonEnabledForPage((string)$page);
     }
 
     /**
