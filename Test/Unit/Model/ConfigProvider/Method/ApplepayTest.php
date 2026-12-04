@@ -187,4 +187,64 @@ class ApplepayTest extends BaseTest
 
         $this->assertSame($expected, $instance->getButtonType());
     }
+
+    public static function buttonEnabledForPageProvider(): array
+    {
+        return [
+            'product, test mode, inline'        => ['Product', '1', 'Product,Cart', '0', true],
+            'cart, live mode, inline'        => ['Cart', '2', 'Cart', '0', true],
+            'integration mode not set'       => ['Product', '1', 'Product', null, true],
+            'method disabled'                => ['Product', '0', 'Product,Cart', '0', false],
+            'method not configured'          => ['Cart', null, 'Product,Cart', '0', false],
+            'page not in available buttons'  => ['Cart', '1', 'Product', '0', false],
+            'no available buttons'           => ['Product', '1', null, '0', false],
+            'product in redirect mode'       => ['Product', '1', 'Product,Cart', '1', false],
+            'cart in redirect mode (int)'    => ['Cart', '1', 'Product,Cart', 1, false],
+            'page name is case sensitive'    => ['product', '1', 'Product,Cart', '0', false],
+            'other page ignores redirect'    => ['Minicart', '1', 'Minicart', '1', true],
+        ];
+    }
+
+    /**
+     * @param string          $page
+     * @param mixed           $active
+     * @param string|null     $buttons
+     * @param int|string|null $integrationMode
+     * @param bool            $expected
+     */
+    #[DataProvider('buttonEnabledForPageProvider')]
+    public function testIsButtonEnabledForPage(
+        string $page,
+        $active,
+        ?string $buttons,
+        $integrationMode,
+        bool $expected
+    ): void {
+        $values = [
+            'payment/buckaroo_magento2_applepay/active'            => $active,
+            'payment/buckaroo_magento2_applepay/available_buttons' => $buttons,
+            'payment/buckaroo_magento2_applepay/integration_mode'  => $integrationMode,
+        ];
+
+        $scopeConfig = $this->createMock(ScopeConfigInterface::class);
+        $scopeConfig->method('getValue')->willReturnCallback(
+            function (string $path, string $scope) use ($values) {
+                $this->assertSame(ScopeInterface::SCOPE_STORE, $scope);
+                return $values[$path] ?? null;
+            }
+        );
+
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getStore')->willReturn(
+            $this->createMock(\Magento\Store\Model\Store::class)
+        );
+
+        $instance = $this->getInstance([
+            'scopeConfig'  => $scopeConfig,
+            'storeManager' => $storeManager,
+            'buttonTypes'  => new ApplepayButtonType(),
+        ]);
+
+        $this->assertSame($expected, $instance->isButtonEnabledForPage($page));
+    }
 }

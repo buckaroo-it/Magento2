@@ -1,0 +1,21 @@
+<?php
+/**
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
+ *
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
+ *
+ * Support: support@buckaroo.nl
+ *
+ * @copyright Copyright (c) Buckaroo B.V.
+ * @license   MIT
+ */
+
+/** @var \Magento\Framework\View\Element\Template $block */
+/** @var \Magento\Framework\Escaper $escaper */
+/** @var \Buckaroo\Magento2\ViewModel\ApplepaySdk $viewModel */
+$viewModel = $block->getData('view_model');
+
+if ($viewModel && $viewModel->shouldLoad((string)$block->getData('page'))): ?>
+    <script src="<?= $escaper->escapeUrl($viewModel->getSdkUrl()) ?>"></script>
+<?php endif; ?>

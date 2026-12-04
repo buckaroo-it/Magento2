@@ -15,9 +15,17 @@
 <page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" layout="1column" xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
     <head>
         <css src="Buckaroo_Magento2::css/express-payments.css" />
-        <script src="https://applepay.cdn-apple.com/jsapi/1.latest/apple-pay-sdk.js" src_type="url"/>
     </head>
     <body>
+        <referenceBlock name="head.additional">
+            <block class="Magento\Framework\View\Element\Template" name="buckaroo_magento2.applepay.sdk"
+                   template="Buckaroo_Magento2::applepay/sdk.phtml">
+                <arguments>
+                    <argument name="view_model" xsi:type="object">Buckaroo\Magento2\ViewModel\ApplepaySdk</argument>
+                    <argument name="page" xsi:type="string">Cart</argument>
+                </arguments>
+            </block>
+        </referenceBlock>
         <!-- The express payment buttons (Apple Pay, Google Pay, iDEAL Fast Checkout, PayPal Express)
              are added to the cart page via the shortcut_buttons_container event
              (see Observer/AddExpressShortcuts.php), not via layout XML. -->

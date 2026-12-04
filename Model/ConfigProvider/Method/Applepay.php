@@ -272,6 +272,38 @@ class Applepay extends AbstractConfigProvider
     }
 
     /**
+     * Check whether the Apple Pay express button is enabled for a page ('Product' or 'Cart')
+     *
+     * The button needs the method active, the page selected in "Available buttons" and the
+     * inline integration mode, because the redirect mode only offers Apple Pay in the checkout.
+     *
+     * @param string $page
+     *
+     * @throws NoSuchEntityException
+     * @return bool
+     */
+    public function isButtonEnabledForPage(string $page): bool
+    {
+        $status = $this->getActive();
+        if ($status != 1 && $status != 2) {
+            return false;
+        }
+
+        if (!in_array($page, $this->getAvailableButtons(), true)) {
+            return false;
+        }
+
+        if (in_array($page, ['Product', 'Cart'], true)) {
+            $integrationMode = $this->getIntegrationMode();
+            if ($integrationMode === '1' || $integrationMode === 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Get Integration Mode (0 = inline, 1 = redirect)
      *
      * @param int|string|\Magento\Store\Api\Data\StoreInterface|null $store Defaults to the current store
