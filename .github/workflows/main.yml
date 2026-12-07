@@ -78,6 +78,9 @@ jobs:
           composer config --no-plugins allow-plugins.* true
           composer config audit.abandoned ignore
           composer config --json --merge audit.ignore '["PKSA-y2cr-5h3j-g3ys"]'
+          # Magento's own dependencies can carry security advisories (e.g. web-token/jwt-framework ^3.4),
+          # which makes Composer refuse to install the CI test shop. This shop is thrown away after the job.
+          composer config audit.block-insecure false
           composer install
 
       - name: Copy module into Magento
