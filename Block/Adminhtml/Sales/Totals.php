@@ -25,6 +25,11 @@ use Magento\Sales\Model\Order\Invoice;
 class Totals extends Template
 {
     /**
+     * Codes of the fee totals: excluding tax and including tax
+     */
+    private const FEE_CODES = ['buckaroo_fee', 'buckaroo_fee_incl'];
+
+    /**
      * @var PaymentFee
      */
     protected $helper = null;
@@ -71,8 +76,9 @@ class Totals extends Template
      * Fee totals for the source; a credit memo being created offers the invoice/order fee to refund
      *
      * A saved credit memo shows only the fee it refunded, as a plain total the parent block formats.
-     * A credit memo being created (new form, update qty) gets the invoice/order fee rendered by the
-     * buckaroo_fee block as a refund checkbox, checked when the collected credit memo refunds it.
+     * A credit memo being created (new form, update qty) gets one invoice/order fee row rendered by the
+     * buckaroo_fee block as a refund checkbox, checked when the collected credit memo refunds it. The
+     * row is left out once earlier credit memos refunded the whole invoiced fee.
      *
      * @param mixed $source
      *
@@ -85,22 +91,67 @@ class Totals extends Template
             $order = $source->getOrder();
             $invoice = $source->getInvoice();
             $salesModel = ($invoice != null ? $invoice : $order);
-            $saleTotals = $this->helper->getTotals($salesModel);
+            $saleTotals = $this->getTotalsExceptCode($this->helper->getTotals($salesModel), 'buckaroo_already_paid');
 
-            $saleTotals = array_map(function ($saleTotal) use ($creditTotals) {
-                if (in_array($saleTotal['code'], ['buckaroo_fee', 'buckaroo_fee_excl'])) {
-                    $saleTotal['block_name'] = "buckaroo_fee";
-                    $saleTotal['is_selected'] = $this->isCreditmemoTotalSelected($creditTotals, $saleTotal);
-                }
-                return $saleTotal;
-            }, $saleTotals);
+            $feeTotal = $this->getRefundFeeTotal($saleTotals);
+            $saleTotals = array_filter($saleTotals, function ($saleTotal) {
+                return !in_array($saleTotal['code'], self::FEE_CODES, true);
+            });
+
+            $feeTotals = [];
+            if ($feeTotal !== null && $this->isFeeLeftToRefund($source)) {
+                $feeTotal['block_name'] = 'buckaroo_fee';
+                $feeTotal['is_selected'] = $this->isCreditmemoTotalSelected($creditTotals, $feeTotal);
+                $feeTotals[] = $feeTotal;
+            }
 
             return array_merge(
                 $this->getTotalsByCode($creditTotals, 'buckaroo_already_paid'),
-                $this->getTotalsExceptCode($saleTotals, 'buckaroo_already_paid')
+                $feeTotals,
+                $saleTotals
             );
         }
         return $this->helper->getTotals($source);
+    }
+
+    /**
+     * The fee total offered as the refund checkbox: including tax when the store shows it
+     *
+     * With the "Both" display type the fee has two totals; the form offers a single checkbox, because
+     * the parent block renders the buckaroo_fee block once for every total that names it.
+     *
+     * @param array $saleTotals
+     *
+     * @return array|null
+     */
+    private function getRefundFeeTotal(array $saleTotals): ?array
+    {
+        $feeTotals = [];
+        foreach ($saleTotals as $saleTotal) {
+            if (in_array($saleTotal['code'], self::FEE_CODES, true)) {
+                $feeTotals[$saleTotal['code']] = $saleTotal;
+            }
+        }
+
+        return $feeTotals['buckaroo_fee_incl'] ?? $feeTotals['buckaroo_fee'] ?? null;
+    }
+
+    /**
+     * Whether earlier credit memos left part of the invoiced fee unrefunded
+     *
+     * Collecting the credit memo being created already added its own fee to the order's refunded fee,
+     * so that fee is taken off again to get what earlier credit memos refunded.
+     *
+     * @param Creditmemo $creditmemo
+     *
+     * @return bool
+     */
+    private function isFeeLeftToRefund(Creditmemo $creditmemo): bool
+    {
+        $order = $creditmemo->getOrder();
+        $refundedBefore = (float)$order->getBaseBuckarooFeeRefunded() - (float)$creditmemo->getBaseBuckarooFee();
+
+        return (float)$order->getBaseBuckarooFeeInvoiced() - $refundedBefore > 0.0001;
     }
 
     /**

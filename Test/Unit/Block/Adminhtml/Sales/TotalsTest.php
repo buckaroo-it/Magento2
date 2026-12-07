@@ -38,6 +38,14 @@ class TotalsTest extends TestCase
         'extra_info' => [],
     ];
 
+    private const FEE_INCL_TOTAL = [
+        'code'       => 'buckaroo_fee_incl',
+        'value'      => 3.03,
+        'base_value' => 3.03,
+        'label'      => 'Payment Fee (Incl. Tax)',
+        'extra_info' => [],
+    ];
+
     private const ALREADY_PAID_TOTAL = [
         'code'           => 'buckaroo_already_paid',
         'value'          => -10.0,
@@ -141,11 +149,11 @@ class TotalsTest extends TestCase
     }
 
     /**
-     * New credit memo form after the fee was unticked (or already refunded): offered, not selected
+     * New credit memo form after the fee was unticked: offered, not selected
      */
     public function testNewCreditmemoOffersInvoiceFeeUnselectedWhenNotRefunded(): void
     {
-        [$creditmemo, $invoice] = $this->creditmemo(null);
+        [$creditmemo, $invoice] = $this->creditmemo(null, 2.5, 0.0, 0.0);
         $this->helperTotals([
             [$creditmemo, []],
             [$invoice, [self::FEE_TOTAL]],
@@ -161,10 +169,8 @@ class TotalsTest extends TestCase
 
     public function testNewCreditmemoWithoutInvoiceOffersOrderFee(): void
     {
-        $order = $this->createMock(Order::class);
-        $creditmemo = $this->createMock(Creditmemo::class);
-        $creditmemo->method('getId')->willReturn(null);
-        $creditmemo->method('getOrder')->willReturn($order);
+        $order = $this->order(2.5, 2.5);
+        $creditmemo = $this->creditmemoMock(null, $order, 2.5);
         $creditmemo->method('getInvoice')->willReturn(null);
         $this->helperTotals([
             [$creditmemo, [self::FEE_TOTAL]],
@@ -177,6 +183,110 @@ class TotalsTest extends TestCase
         $this->assertTrue($totals[0]['is_selected']);
     }
 
+    /**
+     * Fee shown including tax: the incl. tax total is the refund checkbox (it was a plain line before)
+     */
+    public function testNewCreditmemoOffersFeeInclTaxAsRefundCheckbox(): void
+    {
+        [$creditmemo, $invoice] = $this->creditmemo(null);
+        $this->helperTotals([
+            [$creditmemo, [self::FEE_INCL_TOTAL]],
+            [$invoice, [self::FEE_INCL_TOTAL]],
+        ]);
+
+        $totals = array_values($this->renderedTotals($creditmemo));
+
+        $this->assertCount(1, $totals);
+        $this->assertSame('buckaroo_fee_incl', $totals[0]['code']);
+        $this->assertSame('buckaroo_fee', $totals[0]['block_name']);
+        $this->assertTrue($totals[0]['is_selected']);
+        $this->assertSame(3.03, $totals[0]['value']);
+    }
+
+    public function testNewCreditmemoOffersFeeInclTaxUnselectedWhenUnticked(): void
+    {
+        [$creditmemo, $invoice] = $this->creditmemo(null, 2.5, 0.0, 0.0);
+        $this->helperTotals([
+            [$creditmemo, []],
+            [$invoice, [self::FEE_INCL_TOTAL]],
+        ]);
+
+        $totals = array_values($this->renderedTotals($creditmemo));
+
+        $this->assertCount(1, $totals);
+        $this->assertSame('buckaroo_fee', $totals[0]['block_name']);
+        $this->assertFalse($totals[0]['is_selected']);
+    }
+
+    /**
+     * Display type "Both": one checkbox row, otherwise the buckaroo_fee block renders twice
+     */
+    public function testNewCreditmemoWithBothDisplayTypesOffersOneCheckbox(): void
+    {
+        [$creditmemo, $invoice] = $this->creditmemo(null);
+        $this->helperTotals([
+            [$creditmemo, [self::FEE_TOTAL, self::FEE_INCL_TOTAL]],
+            [$invoice, [self::FEE_TOTAL, self::FEE_INCL_TOTAL]],
+        ]);
+
+        $totals = array_values($this->renderedTotals($creditmemo));
+
+        $this->assertCount(1, $totals);
+        $this->assertSame('buckaroo_fee_incl', $totals[0]['code']);
+        $this->assertSame('buckaroo_fee', $totals[0]['block_name']);
+    }
+
+    /**
+     * Second credit memo after the first refunded the fee: no fee row on the form
+     */
+    public function testNewCreditmemoHidesFeeAlreadyRefunded(): void
+    {
+        [$creditmemo, $invoice] = $this->creditmemo(null, 2.5, 2.5, 0.0);
+        $this->helperTotals([
+            [$creditmemo, [self::ALREADY_PAID_TOTAL]],
+            [$invoice, [self::FEE_TOTAL]],
+        ]);
+
+        $totals = array_values($this->renderedTotals($creditmemo));
+
+        $this->assertSame([self::ALREADY_PAID_TOTAL], $totals);
+    }
+
+    /**
+     * Only part of the invoiced fee refunded so far (several invoices): the rest is still offered
+     */
+    public function testNewCreditmemoOffersFeePartlyRefundedBefore(): void
+    {
+        [$creditmemo, $invoice] = $this->creditmemo(null, 5.0, 2.5, 0.0);
+        $this->helperTotals([
+            [$creditmemo, []],
+            [$invoice, [self::FEE_TOTAL]],
+        ]);
+
+        $totals = array_values($this->renderedTotals($creditmemo));
+
+        $this->assertCount(1, $totals);
+        $this->assertSame('buckaroo_fee', $totals[0]['block_name']);
+    }
+
+    /**
+     * Other invoice totals keep coming after the fee row
+     */
+    public function testNewCreditmemoKeepsOtherInvoiceTotalsAfterFee(): void
+    {
+        $paidWith = ['code' => 'buckaroo_already_paid_TX1', 'value' => 10.0, 'base_value' => 10.0,
+            'label' => 'Paid with Voucher', 'extra_info' => []];
+        [$creditmemo, $invoice] = $this->creditmemo(null);
+        $this->helperTotals([
+            [$creditmemo, [self::FEE_TOTAL]],
+            [$invoice, [self::FEE_TOTAL, self::ALREADY_PAID_TOTAL, $paidWith]],
+        ]);
+
+        $totals = array_values($this->renderedTotals($creditmemo));
+
+        $this->assertSame(['buckaroo_fee', 'buckaroo_already_paid_TX1'], array_column($totals, 'code'));
+    }
+
     public function testOrderAndInvoiceUseTheirOwnTotals(): void
     {
         $invoice = $this->createMock(Invoice::class);
@@ -187,18 +297,55 @@ class TotalsTest extends TestCase
 
     /**
      * @param int|null $id
+     * @param float    $feeInvoiced     order's base fee invoiced
+     * @param float    $feeRefunded     order's base fee refunded, this credit memo's own fee included
+     * @param float    $creditmemoFee   base fee the credit memo refunds
      *
      * @return array{0: Creditmemo&MockObject, 1: Invoice&MockObject}
      */
-    private function creditmemo(?int $id): array
-    {
+    private function creditmemo(
+        ?int $id,
+        float $feeInvoiced = 2.5,
+        float $feeRefunded = 2.5,
+        float $creditmemoFee = 2.5
+    ): array {
         $invoice = $this->createMock(Invoice::class);
-        $creditmemo = $this->createMock(Creditmemo::class);
-        $creditmemo->method('getId')->willReturn($id);
-        $creditmemo->method('getOrder')->willReturn($this->createMock(Order::class));
+        $creditmemo = $this->creditmemoMock($id, $this->order($feeInvoiced, $feeRefunded), $creditmemoFee);
         $creditmemo->method('getInvoice')->willReturn($invoice);
 
         return [$creditmemo, $invoice];
+    }
+
+    /**
+     * @return Creditmemo&MockObject
+     */
+    private function creditmemoMock(?int $id, Order $order, float $creditmemoFee)
+    {
+        $creditmemo = $this->getMockBuilder(Creditmemo::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getId', 'getOrder', 'getInvoice'])
+            ->addMethods(['getBaseBuckarooFee'])
+            ->getMock();
+        $creditmemo->method('getId')->willReturn($id);
+        $creditmemo->method('getOrder')->willReturn($order);
+        $creditmemo->method('getBaseBuckarooFee')->willReturn($creditmemoFee);
+
+        return $creditmemo;
+    }
+
+    /**
+     * @return Order&MockObject
+     */
+    private function order(float $feeInvoiced, float $feeRefunded)
+    {
+        $order = $this->getMockBuilder(Order::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods([])
+            ->getMock();
+        $order->setData('base_buckaroo_fee_invoiced', $feeInvoiced);
+        $order->setData('base_buckaroo_fee_refunded', $feeRefunded);
+
+        return $order;
     }
 
     /**
