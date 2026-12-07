@@ -18,6 +18,7 @@ use Buckaroo\Magento2\Controller\Redirect\Process;
 use Buckaroo\Magento2\Exception as BuckarooException;
 use Buckaroo\Magento2\Model\Config\Source\InvoiceHandlingOptions;
 use Buckaroo\Magento2\Model\ConfigProvider\Account;
+use Buckaroo\Magento2\Model\Ideal\FastCheckoutOrderUpdate;
 use Buckaroo\Magento2\Model\LockManagerWrapper;
 use Buckaroo\Magento2\Model\OrderStatusFactory;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
@@ -131,6 +132,60 @@ class ProcessTest extends BaseTest
 
     /** @var ReservationNumberStore&MockObject */
     private $reservationNumberStore;
+
+    /** @var FastCheckoutOrderUpdate&MockObject */
+    private $fastCheckoutOrderUpdate;
+
+    /** @var string[] */
+    private $calls = [];
+
+    public function testFastCheckoutDetailsAreAppliedToTheOrderReadAgainUnderTheLock(): void
+    {
+        $instance = $this->buildInstance(['status' => '190', 'fastCheckoutApplied' => true]);
+
+        $this->fastCheckoutOrderUpdate->expects($this->once())->method('apply')
+            ->with($this->order, $this->pushRequest);
+        $this->orderRepository->expects($this->once())->method('save')->with($this->order);
+
+        $instance->execute();
+
+        $this->assertSame(['lock', 'reload', 'apply', 'save'], $this->calls);
+        $this->assertSame([['checkout/onepage/success', []]], $this->redirects);
+    }
+
+    public function testNothingIsSavedWhenTheFastCheckoutDetailsWereAppliedAlready(): void
+    {
+        $instance = $this->buildInstance(['status' => '190', 'fastCheckoutApplied' => false]);
+
+        $this->orderRepository->expects($this->never())->method('save');
+
+        $instance->execute();
+
+        $this->assertSame(['lock', 'reload', 'apply'], $this->calls);
+    }
+
+    /**
+     * @param string $status
+     * @param string $method
+     */
+    #[DataProvider('noFastCheckoutProvider')]
+    public function testOtherReturnsDoNotReadTheOrderAgain(string $status, string $method): void
+    {
+        $instance = $this->buildInstance(['status' => $status, 'method' => $method]);
+
+        $this->orderRequestService->expects($this->never())->method('reloadOrder');
+        $this->fastCheckoutOrderUpdate->expects($this->never())->method('apply');
+
+        $instance->execute();
+    }
+
+    public static function noFastCheckoutProvider(): array
+    {
+        return [
+            'successful card payment' => ['190', 'buckaroo_magento2_creditcards'],
+            'failed iDEAL payment'    => ['490', 'buckaroo_magento2_ideal'],
+        ];
+    }
 
     public function testSuccessRecordsTheOrderInTheSessionAndRedirectsToTheSuccessPage(): void
     {
@@ -820,6 +875,7 @@ class ProcessTest extends BaseTest
             'methodOrderEmail'          => null,
             'orderData'                 => [],
             'originalTransactionKey'    => 'TRX-1',
+            'fastCheckoutApplied'       => false,
         ], $overrides);
 
         $store = $this->getFakeMock(StoreInterface::class)->getMock();
@@ -883,8 +939,12 @@ class ProcessTest extends BaseTest
         $requestPushFactory->method('createFromFormPost')->willReturn($this->pushRequest);
 
         $this->orderRequestService = $this->getFakeMock(OrderRequestService::class)
-            ->onlyMethods(['getOrderByRequest', 'sendOrderEmail'])
+            ->onlyMethods(['getOrderByRequest', 'sendOrderEmail', 'reloadOrder'])
             ->getMock();
+        $this->orderRequestService->method('reloadOrder')->willReturnCallback(function () {
+            $this->calls[] = 'reload';
+            return $this->order;
+        });
         if ($this->scenario['orderLookup'] instanceof \Exception) {
             $this->orderRequestService->method('getOrderByRequest')->willThrowException($this->scenario['orderLookup']);
         } else {
@@ -894,7 +954,10 @@ class ProcessTest extends BaseTest
         $this->lockManager = $this->getFakeMock(LockManagerWrapper::class)
             ->onlyMethods(['lockOrder', 'unlockOrder'])
             ->getMock();
-        $this->lockManager->method('lockOrder')->willReturn($this->scenario['lockAcquired']);
+        $this->lockManager->method('lockOrder')->willReturnCallback(function () {
+            $this->calls[] = 'lock';
+            return $this->scenario['lockAcquired'];
+        });
 
         $accountConfig = $this->getFakeMock(Account::class)
             ->onlyMethods([
@@ -915,6 +978,17 @@ class ProcessTest extends BaseTest
             ->getMock();
         $this->quoteRecreate->method('recreate')->willReturn($this->recreatedQuote);
         $this->orderRepository = $this->getFakeMock(OrderRepositoryInterface::class)->getMock();
+        $this->orderRepository->method('save')->willReturnCallback(function ($order) {
+            $this->calls[] = 'save';
+            return $order;
+        });
+        $this->fastCheckoutOrderUpdate = $this->getFakeMock(FastCheckoutOrderUpdate::class)
+            ->onlyMethods(['apply'])
+            ->getMock();
+        $this->fastCheckoutOrderUpdate->method('apply')->willReturnCallback(function () {
+            $this->calls[] = 'apply';
+            return $this->scenario['fastCheckoutApplied'];
+        });
         $this->cartRepository = $this->getFakeMock(CartRepositoryInterface::class)->getMock();
         $this->spamLimitService = $this->getFakeMock(SpamLimitService::class)
             ->onlyMethods(['updateRateLimiterCount', 'setMaxAttemptsFlags'])
@@ -944,6 +1018,7 @@ class ProcessTest extends BaseTest
             'orderRepository'     => $this->orderRepository,
             'cartRepository'      => $this->cartRepository,
             'reservationNumberStore' => $this->reservationNumberStore,
+            'fastCheckoutOrderUpdate' => $this->fastCheckoutOrderUpdate,
         ]);
     }
 

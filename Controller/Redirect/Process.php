@@ -21,6 +21,7 @@ use Buckaroo\Magento2\Logging\LogSanitizer;
 use Buckaroo\Magento2\Model\BuckarooStatusCode;
 use Buckaroo\Magento2\Model\Config\Source\InvoiceHandlingOptions;
 use Buckaroo\Magento2\Model\ConfigProvider\Account as AccountConfig;
+use Buckaroo\Magento2\Model\ConfigProvider\Method\Ideal;
 use Buckaroo\Magento2\Model\Ideal\FastCheckoutOrderUpdate;
 use Buckaroo\Magento2\Model\LockManagerWrapper;
 use Buckaroo\Magento2\Model\Service\Order\ReservationNumberStore;
@@ -308,12 +309,12 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
                 $this->quote->load($this->order->getQuoteId());
             }
 
+            $this->applyFastCheckoutDetails($statusCode);
+
             $this->payment = $this->order->getPayment();
             if ($this->payment) {
                 $this->setPaymentOutOfTransit($this->payment);
             }
-
-            $this->applyFastCheckoutDetails($statusCode);
 
             $this->checkoutSession->setRestoreQuoteLastOrder(false);
 
@@ -346,7 +347,9 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
     /**
      * Write the iDEAL Fast Checkout details of a successful return to the order, unless the push did so already
      *
-     * A failure is logged only: the shopper still reaches the success page and the push applies the details.
+     * The order is read again first: it was loaded before the order lock, and a push that finished while this
+     * return waited for the lock must not be overwritten. A failure is logged only: the shopper still reaches the
+     * success page and the push applies the details.
      *
      * @param int $statusCode
      *
@@ -354,17 +357,23 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
      */
     private function applyFastCheckoutDetails(int $statusCode): void
     {
-        if ($statusCode !== BuckarooStatusCode::SUCCESS || !$this->order->getId()) {
+        $payment = $this->order->getPayment();
+        if ($statusCode !== BuckarooStatusCode::SUCCESS
+            || !$this->order->getId()
+            || $payment === null
+            || $payment->getMethod() !== Ideal::CODE
+        ) {
             return;
         }
 
         try {
+            $this->order = $this->orderRequestService->reloadOrder();
             $this->fastCheckoutOrderUpdate = $this->fastCheckoutOrderUpdate
                 ?: ObjectManager::getInstance()->get(FastCheckoutOrderUpdate::class);
             if ($this->fastCheckoutOrderUpdate->apply($this->order, $this->redirectRequest)) {
                 $this->orderRepository->save($this->order);
             }
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             $this->logger->addError(sprintf(
                 '[REDIRECT] | [Controller] | [%s:%s] - iDEAL Fast Checkout details not applied | %s',
                 __METHOD__,
