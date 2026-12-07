@@ -21,7 +21,7 @@
         $isSelected = isset($_total['is_selected']) && $_total['is_selected'] === true;        
     ?>
         <tr>
-            <td class="label">Refund <?= $_total['label'] ?>
+            <td class="label">Refund <?= $block->escapeHtml($_total['label']) ?>
                 <input
                 type="checkbox"
                 name="creditmemo[buckaroo_fee_refundable]"
