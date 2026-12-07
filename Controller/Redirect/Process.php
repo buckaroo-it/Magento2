@@ -21,6 +21,7 @@ use Buckaroo\Magento2\Logging\LogSanitizer;
 use Buckaroo\Magento2\Model\BuckarooStatusCode;
 use Buckaroo\Magento2\Model\Config\Source\InvoiceHandlingOptions;
 use Buckaroo\Magento2\Model\ConfigProvider\Account as AccountConfig;
+use Buckaroo\Magento2\Model\Ideal\FastCheckoutOrderUpdate;
 use Buckaroo\Magento2\Model\LockManagerWrapper;
 use Buckaroo\Magento2\Model\Service\Order\ReservationNumberStore;
 use Buckaroo\Magento2\Model\Method\BuckarooAdapter;
@@ -37,6 +38,7 @@ use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\CsrfAwareActionInterface;
@@ -139,6 +141,11 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
     protected $redirectRequest;
 
     /**
+     * @var FastCheckoutOrderUpdate
+     */
+    private $fastCheckoutOrderUpdate;
+
+    /**
      * @var LockManagerWrapper
      */
     protected $lockManager;
@@ -188,6 +195,7 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
      * @param CartRepositoryInterface $cartRepository
      * @param OrderPaymentRepositoryInterface $paymentRepository
      * @param ReservationNumberStore $reservationNumberStore
+     * @param FastCheckoutOrderUpdate|null $fastCheckoutOrderUpdate
      * @SuppressWarnings(PHPMD.ExcessiveParameterList)
      */
     public function __construct(
@@ -209,9 +217,11 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
         OrderRepositoryInterface $orderRepository,
         CartRepositoryInterface $cartRepository,
         OrderPaymentRepositoryInterface $paymentRepository,
-        ReservationNumberStore $reservationNumberStore
+        ReservationNumberStore $reservationNumberStore,
+        ?FastCheckoutOrderUpdate $fastCheckoutOrderUpdate = null
     ) {
         parent::__construct($context);
+        $this->fastCheckoutOrderUpdate = $fastCheckoutOrderUpdate;
         $this->reservationNumberStore = $reservationNumberStore;
         $this->orderRepository = $orderRepository;
         $this->cartRepository = $cartRepository;
@@ -303,6 +313,8 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
                 $this->setPaymentOutOfTransit($this->payment);
             }
 
+            $this->applyFastCheckoutDetails($statusCode);
+
             $this->checkoutSession->setRestoreQuoteLastOrder(false);
 
             if ($this->skipWaitingOnConsumerForProcessingOrder()) {
@@ -329,6 +341,37 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
         }
 
         return $this->processRedirectByStatus($statusCode);
+    }
+
+    /**
+     * Write the iDEAL Fast Checkout details of a successful return to the order, unless the push did so already
+     *
+     * A failure is logged only: the shopper still reaches the success page and the push applies the details.
+     *
+     * @param int $statusCode
+     *
+     * @return void
+     */
+    private function applyFastCheckoutDetails(int $statusCode): void
+    {
+        if ($statusCode !== BuckarooStatusCode::SUCCESS || !$this->order->getId()) {
+            return;
+        }
+
+        try {
+            $this->fastCheckoutOrderUpdate = $this->fastCheckoutOrderUpdate
+                ?: ObjectManager::getInstance()->get(FastCheckoutOrderUpdate::class);
+            if ($this->fastCheckoutOrderUpdate->apply($this->order, $this->redirectRequest)) {
+                $this->orderRepository->save($this->order);
+            }
+        } catch (Exception $e) {
+            $this->logger->addError(sprintf(
+                '[REDIRECT] | [Controller] | [%s:%s] - iDEAL Fast Checkout details not applied | %s',
+                __METHOD__,
+                __LINE__,
+                $e->getMessage()
+            ));
+        }
     }
 
     /**
