@@ -16,21 +16,31 @@
     <acl>
         <resources>
             <resource id="Magento_Backend::admin">
+                <resource id="Magento_Sales::sales">
+                    <resource id="Magento_Sales::sales_operation">
+                        <resource id="Magento_Sales::sales_order">
+                            <resource id="Magento_Sales::actions">
+                                <resource id="Buckaroo_Magento2::paylink" title="Buckaroo PayLink" translate="title" sortOrder="160" />
+                                <resource id="Buckaroo_Magento2::extend_reservation" title="Buckaroo Extend Klarna Reservation" translate="title" sortOrder="170" />
+                            </resource>
+                        </resource>
+                    </resource>
+                </resource>
                 <resource id="Magento_Backend::stores">
                     <resource id="Magento_Backend::stores_settings">
                         <resource id="Magento_Config::config" title="Configuration" sortOrder="20">
                             <resource id="Buckaroo_Magento2::configuration" title="Buckaroo" sortOrder="1" />
                         </resource>
                     </resource>
-                </resource>
-                <resource id="Buckaroo_Magento2::paylink" title="PayLink" sortOrder="5" />
-                <resource id="Buckaroo_Magento2::buckaroo_giftcards" title="Buckaroo Giftcards" sortOrder="7" />
-                <resource id="Buckaroo_Magento2::extend_reservation" title="Extend Klarna Reservation" sortOrder="6" />
-                <resource id="Buckaroo_Magento2::Log" title="Log" sortOrder="10">
-                    <resource id="Buckaroo_Magento2::Log_save" title="Save Log" sortOrder="10"/>
-                    <resource id="Buckaroo_Magento2::Log_delete" title="Delete Log" sortOrder="20"/>
-                    <resource id="Buckaroo_Magento2::Log_update" title="Update Log" sortOrder="30"/>
-                    <resource id="Buckaroo_Magento2::Log_view" title="View Log" sortOrder="40"/>
+                    <resource id="Magento_Backend::stores_other_settings">
+                        <resource id="Buckaroo_Magento2::buckaroo_giftcards" title="Buckaroo Giftcards" translate="title" sortOrder="90" />
+                        <resource id="Buckaroo_Magento2::Log" title="Buckaroo Log" translate="title" sortOrder="100">
+                            <resource id="Buckaroo_Magento2::Log_save" title="Save Log" sortOrder="10"/>
+                            <resource id="Buckaroo_Magento2::Log_delete" title="Delete Log" sortOrder="20"/>
+                            <resource id="Buckaroo_Magento2::Log_update" title="Update Log" sortOrder="30"/>
+                            <resource id="Buckaroo_Magento2::Log_view" title="View Log" sortOrder="40"/>
+                        </resource>
+                    </resource>
                 </resource>
             </resource>
         </resources>
