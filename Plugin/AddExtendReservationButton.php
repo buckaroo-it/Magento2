@@ -19,6 +19,7 @@ use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Service\Order\ExtendReservation;
 use Magento\Backend\Block\Widget\Button\ButtonList;
 use Magento\Backend\Block\Widget\Button\Toolbar;
+use Magento\Framework\AuthorizationInterface;
 use Magento\Framework\UrlInterface;
 use Magento\Framework\View\Element\AbstractBlock;
 use Magento\Sales\Api\OrderRepositoryInterface;
@@ -30,6 +31,11 @@ use Magento\Sales\Model\Order;
  */
 class AddExtendReservationButton
 {
+    /**
+     * ACL resource that grants access to the Extend Klarna Reservation order action
+     */
+    public const ADMIN_RESOURCE = 'Buckaroo_Magento2::extend_reservation';
+
     /**
      * @var OrderRepositoryInterface
      */
@@ -51,21 +57,29 @@ class AddExtendReservationButton
     private BuckarooLoggerInterface $logger;
 
     /**
+     * @var AuthorizationInterface
+     */
+    private AuthorizationInterface $authorization;
+
+    /**
      * @param OrderRepositoryInterface $orderRepository
      * @param ExtendReservation        $extendReservationService
      * @param UrlInterface             $urlBuilder
      * @param BuckarooLoggerInterface  $logger
+     * @param AuthorizationInterface   $authorization
      */
     public function __construct(
         OrderRepositoryInterface $orderRepository,
         ExtendReservation $extendReservationService,
         UrlInterface $urlBuilder,
-        BuckarooLoggerInterface $logger
+        BuckarooLoggerInterface $logger,
+        AuthorizationInterface $authorization
     ) {
         $this->orderRepository          = $orderRepository;
         $this->extendReservationService = $extendReservationService;
         $this->urlBuilder               = $urlBuilder;
         $this->logger                   = $logger;
+        $this->authorization            = $authorization;
     }
 
     /**
@@ -87,6 +101,10 @@ class AddExtendReservationButton
         $orderId = $context->getRequest()->getParam('order_id');
 
         if (!$orderId || $context->getRequest()->getFullActionName() !== 'sales_order_view') {
+            return;
+        }
+
+        if (!$this->authorization->isAllowed(self::ADMIN_RESOURCE)) {
             return;
         }
 

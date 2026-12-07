@@ -22,12 +22,18 @@ use Buckaroo\Magento2\Model\ConfigProvider\Method\PayLink;
 use Magento\Backend\Block\Widget\Button\ButtonList;
 use Magento\Backend\Block\Widget\Button\Toolbar;
 use Magento\Framework\App\RequestInterface;
+use Magento\Framework\AuthorizationInterface;
 use Magento\Framework\UrlInterface;
 use Magento\Framework\View\Element\AbstractBlock;
 use Magento\Sales\Api\OrderRepositoryInterface;
 
 class PluginBefore
 {
+    /**
+     * ACL resource that grants access to the Create Paylink order action
+     */
+    public const ADMIN_RESOURCE = 'Buckaroo_Magento2::paylink';
+
     /**
      * @var OrderRepositoryInterface
      */
@@ -49,18 +55,26 @@ class PluginBefore
     private $request;
 
     /**
+     * @var AuthorizationInterface
+     */
+    private $authorization;
+
+    /**
      * @param Factory                  $configProviderMethodFactory
      * @param OrderRepositoryInterface $orderRepository
      * @param UrlInterface             $urlBuilder
+     * @param AuthorizationInterface   $authorization
      */
     public function __construct(
         Factory $configProviderMethodFactory,
         OrderRepositoryInterface $orderRepository,
-        UrlInterface $urlBuilder
+        UrlInterface $urlBuilder,
+        AuthorizationInterface $authorization
     ) {
         $this->configProviderMethodFactory = $configProviderMethodFactory;
         $this->orderRepository = $orderRepository;
         $this->urlBuilder = $urlBuilder;
+        $this->authorization = $authorization;
     }
 
     /**
@@ -79,6 +93,10 @@ class PluginBefore
         AbstractBlock $context,
         ButtonList $buttonList
     ) {
+        if (!$this->authorization->isAllowed(self::ADMIN_RESOURCE)) {
+            return;
+        }
+
         if ($orderId = $context->getRequest()->getParam('order_id')) {
             $viewUrl = $this->urlBuilder->getUrl('buckaroo/paylink/index/order', ['order_id' => $orderId]);
             $order = $this->orderRepository->get($orderId);
