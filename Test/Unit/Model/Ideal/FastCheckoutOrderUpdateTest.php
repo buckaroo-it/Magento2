@@ -156,6 +156,19 @@ class FastCheckoutOrderUpdateTest extends TestCase
         $this->assertSame('test@test.nl', $order->getCustomerEmail());
     }
 
+    public function testAnInvoiceAddressWithAnUnknownCountryIsNotReplacedByTheShippingAddress(): void
+    {
+        $details = self::DETAILS;
+        $details['InvoiceAddressCountryName'] = 'Atlantis';
+        $order = $this->order(true);
+
+        $this->service()->apply($order, $this->httpRequest($details));
+
+        $this->assertSame(['Zonnebaan', '9 C'], $order->getShippingAddress()->getStreet());
+        $this->assertSame(['123 Placeholder St'], $order->getBillingAddress()->getStreet());
+        $this->assertSame('Guest', $order->getBillingAddress()->getFirstname());
+    }
+
     public function testNothingChangesForANormalIdealPayment(): void
     {
         $details = self::DETAILS;

@@ -102,7 +102,9 @@ class FastCheckoutOrderUpdate
             'telephone' => $this->read($request, 'ContactDetailsPhoneNumber'),
         ];
         $shipping = $this->readAddress($request, self::SHIPPING_PREFIX, $contact);
-        $billing = $this->readAddress($request, self::INVOICE_PREFIX, $contact) ?? $shipping;
+        $billing = $this->hasAddress($request, self::INVOICE_PREFIX)
+            ? $this->readAddress($request, self::INVOICE_PREFIX, $contact)
+            : $shipping;
         $email = $order->getCustomerIsGuest() && $this->isEmail($contact['email']) ? $contact['email'] : null;
 
         if ($shipping === null && $billing === null && $email === null) {
@@ -185,6 +187,25 @@ class FastCheckoutOrderUpdate
         }
 
         return $address;
+    }
+
+    /**
+     * Whether the request has an address with the given prefix, complete or not
+     *
+     * @param PushRequestInterface $request
+     * @param string               $prefix
+     *
+     * @return bool
+     */
+    private function hasAddress(PushRequestInterface $request, string $prefix): bool
+    {
+        foreach (['Street', 'City', 'PostalCode', 'CountryName'] as $field) {
+            if ($this->read($request, $prefix . $field) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
