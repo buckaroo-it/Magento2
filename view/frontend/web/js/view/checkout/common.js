@@ -37,7 +37,8 @@ define(
             },
 
             redirectHandle: function (response) {
-                if (response.RequiredAction !== undefined && response.RequiredAction.RedirectURL !== undefined) {
+                // RequiredAction is null when the payment needs no redirect (e.g. Point of Sale)
+                if (response && response.RequiredAction && response.RequiredAction.RedirectURL) {
                     if (window.location.hash && (window.location.hash == '#payment')) {
                         window.history.pushState(
                             null,

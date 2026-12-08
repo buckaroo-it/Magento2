@@ -59,15 +59,18 @@ define(
 
                 afterPlaceOrder: function () {
                     var response = window.checkoutConfig.payment.buckaroo.responseData;
+                    var orderId;
+
                     checkoutCommon.redirectHandle(response);
-                    if (typeof response.Order !== "undefined") {
+                    orderId = response && (response.Order || response.order_number);
+                    if (orderId) {
                         alert({
                             title: $t('Follow the instructions on the payment terminal'),
                             content: $t('Your order will be completed as soon as payment has been made'),
                             actions: {always: function (){} }
                         });
                         var interval = setInterval(function () {
-                            checkOrderState(response.Order, interval);
+                            checkOrderState(orderId, interval);
                         },3000);
                     }
                 },
