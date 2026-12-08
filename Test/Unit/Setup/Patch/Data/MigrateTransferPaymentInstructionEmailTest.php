@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Buckaroo\Magento2\Test\Unit\Setup\Patch\Data;
 
 use Buckaroo\Magento2\Setup\Patch\Data\MigrateTransferPaymentInstructionEmail;
+use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
 use Magento\Framework\Setup\ModuleDataSetupInterface;
@@ -57,6 +58,23 @@ class MigrateTransferPaymentInstructionEmailTest extends TestCase
      */
     private $executed = [];
 
+    /**
+     * The "system" section of app/etc/env.php and app/etc/config.php.
+     *
+     * @var array|null
+     */
+    private $appEtcSystem = null;
+
+    /**
+     * Code => id of the websites and store views, keyed by table.
+     *
+     * @var array
+     */
+    private $idsByCode = [
+        'store_website' => ['base' => '1', 'second' => '3'],
+        'store'         => ['default' => '1', 'fr' => '2'],
+    ];
+
     protected function setUp(): void
     {
         $this->connection = $this->createMock(AdapterInterface::class);
@@ -74,11 +92,25 @@ class MigrateTransferPaymentInstructionEmailTest extends TestCase
             return $this->rowsByPath[$path];
         });
 
+        $this->connection->method('fetchPairs')->willReturnCallback(function ($select) {
+            [$table, $cols] = $this->selects[spl_object_id($select)]['from'];
+            $this->assertSame(['code', $table === 'store' ? 'store_id' : 'website_id'], $cols);
+
+            return $this->idsByCode[$table];
+        });
+
         $setup = $this->createMock(ModuleDataSetupInterface::class);
         $setup->method('getConnection')->willReturn($this->connection);
-        $setup->method('getTable')->with('core_config_data')->willReturn('core_config_data');
+        $setup->method('getTable')->willReturnArgument(0);
 
-        $this->patch = new MigrateTransferPaymentInstructionEmail($setup);
+        $deploymentConfig = $this->createMock(DeploymentConfig::class);
+        $deploymentConfig->method('get')->willReturnCallback(function ($key) {
+            $this->assertSame('system', $key);
+
+            return $this->appEtcSystem;
+        });
+
+        $this->patch = new MigrateTransferPaymentInstructionEmail($setup, $deploymentConfig);
     }
 
     /**
@@ -172,5 +204,84 @@ class MigrateTransferPaymentInstructionEmailTest extends TestCase
             ],
             $this->executed
         );
+    }
+
+    /**
+     * @param mixed $value
+     *
+     * @return array
+     */
+    private function orderEmailConfig($value): array
+    {
+        return ['payment' => ['buckaroo_magento2_transfer' => ['order_email' => $value]]];
+    }
+
+    public function testCopiesTheValueLockedInAppEtcOverTheStoredOne(): void
+    {
+        $this->rowsByPath = [
+            self::OLD_PATH => [
+                ['scope' => 'default', 'scope_id' => '0', 'value' => '1'],
+                ['scope' => 'stores', 'scope_id' => '1', 'value' => '1'],
+            ],
+            self::NEW_PATH => [],
+        ];
+        $this->appEtcSystem = [
+            'default'  => $this->orderEmailConfig('0'),
+            'websites' => ['second' => $this->orderEmailConfig(false)],
+            'stores'   => ['fr' => $this->orderEmailConfig(0), 'default' => ['general' => []]],
+        ];
+
+        $this->connection->expects($this->once())
+            ->method('insertMultiple')
+            ->with('core_config_data', [
+                ['scope' => 'default', 'scope_id' => 0, 'path' => self::NEW_PATH, 'value' => '0'],
+                ['scope' => 'stores', 'scope_id' => 1, 'path' => self::NEW_PATH, 'value' => '1'],
+                ['scope' => 'websites', 'scope_id' => 3, 'path' => self::NEW_PATH, 'value' => '0'],
+                ['scope' => 'stores', 'scope_id' => 2, 'path' => self::NEW_PATH, 'value' => '0'],
+            ]);
+
+        $this->patch->apply();
+    }
+
+    public function testCopiesAValueOnlySetInAppEtc(): void
+    {
+        $this->rowsByPath = [self::OLD_PATH => [], self::NEW_PATH => []];
+        $this->appEtcSystem = ['websites' => ['base' => $this->orderEmailConfig(true)]];
+
+        $this->connection->expects($this->once())
+            ->method('insertMultiple')
+            ->with('core_config_data', [
+                ['scope' => 'websites', 'scope_id' => 1, 'path' => self::NEW_PATH, 'value' => '1'],
+            ]);
+
+        $this->patch->apply();
+    }
+
+    public function testSkipsAppEtcValuesOfUnknownScopesOrAlreadyMigrated(): void
+    {
+        $this->rowsByPath = [
+            self::OLD_PATH => [],
+            self::NEW_PATH => [['scope' => 'default', 'scope_id' => '0']],
+        ];
+        $this->appEtcSystem = [
+            'default'  => $this->orderEmailConfig('0'),
+            'websites' => ['removed' => $this->orderEmailConfig('0')],
+            'stores'   => ['fr' => $this->orderEmailConfig(['not' => 'a value'])],
+        ];
+
+        $this->connection->expects($this->never())->method('insertMultiple');
+
+        $this->patch->apply();
+    }
+
+    public function testIgnoresAppEtcWithoutScopeConfig(): void
+    {
+        $this->rowsByPath = [self::OLD_PATH => [], self::NEW_PATH => []];
+        $this->appEtcSystem = ['default' => ['payment' => []], 'websites' => 'invalid'];
+
+        $this->connection->expects($this->never())->method('fetchPairs');
+        $this->connection->expects($this->never())->method('insertMultiple');
+
+        $this->patch->apply();
     }
 }

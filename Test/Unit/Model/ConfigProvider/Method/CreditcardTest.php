@@ -181,4 +181,31 @@ class CreditcardTest extends BaseTest
         $this->assertTrue(isset($creditcard->selection_type));
         $this->assertSame('1', (string)$creditcard->selection_type);
     }
+
+    public function testGetAllIssuersUsesTheGivenAllowedCardsInsteadOfTheStoreSetting()
+    {
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->expects($this->never())->method('getValue');
+
+        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
+        $result = $instance->getAllIssuers(1, 'AMEX,visa');
+
+        $this->assertSame(['amex', 'visa'], array_keys($result));
+        $this->assertSame('American Express', $result['amex']['name']);
+    }
+
+    public function testGetAllIssuersReadsTheStoreSettingWhenNoAllowedCardsAreGiven()
+    {
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->expects($this->once())
+            ->method('getValue')
+            ->with(Creditcard::XPATH_CREDITCARD_ALLOWED_CREDITCARDS, ScopeInterface::SCOPE_STORE, 3)
+            ->willReturn('mastercard');
+
+        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
+
+        $this->assertSame(['mastercard'], array_keys($instance->getAllIssuers(3)));
+        $this->assertSame([], $instance->getAllIssuers(3, ''));
+    }
 }
+
