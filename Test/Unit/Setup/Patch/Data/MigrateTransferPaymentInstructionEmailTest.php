@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Buckaroo\Magento2\Test\Unit\Setup\Patch\Data;
 
 use Buckaroo\Magento2\Setup\Patch\Data\MigrateTransferPaymentInstructionEmail;
+use Magento\Config\App\Config\Source\EnvironmentConfigSource;
 use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
@@ -66,6 +67,13 @@ class MigrateTransferPaymentInstructionEmailTest extends TestCase
     private $appEtcSystem = null;
 
     /**
+     * The config set by CONFIG__ environment variables, as EnvironmentConfigSource returns it.
+     *
+     * @var array
+     */
+    private $environmentConfig = [];
+
+    /**
      * Code => id of the websites and store views, keyed by table.
      *
      * @var array
@@ -110,7 +118,12 @@ class MigrateTransferPaymentInstructionEmailTest extends TestCase
             return $this->appEtcSystem;
         });
 
-        $this->patch = new MigrateTransferPaymentInstructionEmail($setup, $deploymentConfig);
+        $environmentConfigSource = $this->createMock(EnvironmentConfigSource::class);
+        $environmentConfigSource->method('get')->willReturnCallback(function () {
+            return $this->environmentConfig;
+        });
+
+        $this->patch = new MigrateTransferPaymentInstructionEmail($setup, $deploymentConfig, $environmentConfigSource);
     }
 
     /**
@@ -281,6 +294,46 @@ class MigrateTransferPaymentInstructionEmailTest extends TestCase
 
         $this->connection->expects($this->never())->method('fetchPairs');
         $this->connection->expects($this->never())->method('insertMultiple');
+
+        $this->patch->apply();
+    }
+
+    public function testCopiesTheValueLockedByAnEnvironmentVariable(): void
+    {
+        $this->rowsByPath = [
+            self::OLD_PATH => [['scope' => 'default', 'scope_id' => '0', 'value' => '1']],
+            self::NEW_PATH => [],
+        ];
+        $this->environmentConfig = [
+            'default' => $this->orderEmailConfig('0'),
+            'stores'  => ['fr' => $this->orderEmailConfig('1')],
+        ];
+
+        $this->connection->expects($this->once())
+            ->method('insertMultiple')
+            ->with('core_config_data', [
+                ['scope' => 'default', 'scope_id' => 0, 'path' => self::NEW_PATH, 'value' => '0'],
+                ['scope' => 'stores', 'scope_id' => 2, 'path' => self::NEW_PATH, 'value' => '1'],
+            ]);
+
+        $this->patch->apply();
+    }
+
+    public function testEnvironmentVariableWinsOverAppEtc(): void
+    {
+        $this->rowsByPath = [self::OLD_PATH => [], self::NEW_PATH => []];
+        $this->appEtcSystem = [
+            'default'  => $this->orderEmailConfig('1'),
+            'websites' => ['base' => $this->orderEmailConfig('1')],
+        ];
+        $this->environmentConfig = ['websites' => ['base' => $this->orderEmailConfig('0')]];
+
+        $this->connection->expects($this->once())
+            ->method('insertMultiple')
+            ->with('core_config_data', [
+                ['scope' => 'default', 'scope_id' => 0, 'path' => self::NEW_PATH, 'value' => '1'],
+                ['scope' => 'websites', 'scope_id' => 1, 'path' => self::NEW_PATH, 'value' => '0'],
+            ]);
 
         $this->patch->apply();
     }

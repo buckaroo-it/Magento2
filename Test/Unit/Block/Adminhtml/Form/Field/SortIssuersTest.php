@@ -21,6 +21,7 @@ use Buckaroo\Magento2\Model\ConfigProvider\Method\Giftcards;
 use Buckaroo\Magento2\Service\Config\AdminConfigScope;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Data\Form\Element\AbstractElement;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -96,9 +97,7 @@ class SortIssuersTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider editedScopeProvider
-     */
+    #[DataProvider('editedScopeProvider')]
     public function testListsTheCardsAllowedAtTheEditedScope(string $scopeType, int $scopeId, ?int $storeId): void
     {
         $issuers = ['amex' => ['code' => 'amex', 'name' => 'American Express', 'img' => 'amex.svg']];

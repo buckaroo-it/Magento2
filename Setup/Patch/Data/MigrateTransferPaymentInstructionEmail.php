@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Setup\Patch\Data;
 
+use Magento\Config\App\Config\Source\EnvironmentConfigSource;
 use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\Setup\ModuleDataSetupInterface;
@@ -26,8 +27,8 @@ use Magento\Framework\Setup\Patch\DataPatchInterface;
  * payment/buckaroo_magento2_transfer/order_email, so one always overwrote the other on save.
  * The payment instruction email now has its own path. This patch copies the stored order_email
  * value of every scope to that path, so each shop keeps sending exactly the emails it sends today.
- * A value set in app/etc (config:set --lock-env or --lock-config) overrides the stored one, so that
- * value is copied instead for its scope.
+ * A value locked in app/etc (config:set --lock-env or --lock-config) or in a CONFIG__ environment
+ * variable overrides the stored one, so that value is copied instead for its scope.
  */
 class MigrateTransferPaymentInstructionEmail implements DataPatchInterface
 {
@@ -45,13 +46,23 @@ class MigrateTransferPaymentInstructionEmail implements DataPatchInterface
     private $deploymentConfig;
 
     /**
+     * @var EnvironmentConfigSource
+     */
+    private $environmentConfigSource;
+
+    /**
      * @param ModuleDataSetupInterface $moduleDataSetup
      * @param DeploymentConfig         $deploymentConfig
+     * @param EnvironmentConfigSource  $environmentConfigSource
      */
-    public function __construct(ModuleDataSetupInterface $moduleDataSetup, DeploymentConfig $deploymentConfig)
-    {
+    public function __construct(
+        ModuleDataSetupInterface $moduleDataSetup,
+        DeploymentConfig $deploymentConfig,
+        EnvironmentConfigSource $environmentConfigSource
+    ) {
         $this->moduleDataSetup = $moduleDataSetup;
         $this->deploymentConfig = $deploymentConfig;
+        $this->environmentConfigSource = $environmentConfigSource;
     }
 
     /**
@@ -83,8 +94,8 @@ class MigrateTransferPaymentInstructionEmail implements DataPatchInterface
         foreach ($currentRows as $row) {
             $values[$row['scope'] . '/' . (int)$row['scope_id']] = [$row['scope'], (int)$row['scope_id'], $row['value']];
         }
-        // A value set in app/etc wins over the stored one, as it does when the setting is read
-        foreach ($this->getAppEtcValues($connection) as $key => $value) {
+        // A value locked in app/etc or the environment wins over the stored one, as it does when the setting is read
+        foreach ($this->getLockedValues($connection) as $key => $value) {
             $values[$key] = $value;
         }
 
@@ -111,16 +122,18 @@ class MigrateTransferPaymentInstructionEmail implements DataPatchInterface
     }
 
     /**
-     * The order_email values set in app/etc/env.php or app/etc/config.php, keyed by "scope/scope_id"
+     * The order_email values locked in app/etc/env.php, app/etc/config.php or CONFIG__ environment
+     * variables, keyed by "scope/scope_id". An environment variable wins over app/etc, as it does
+     * when the setting is read.
      *
      * @param AdapterInterface $connection
      *
      * @return array<string, array{0: string, 1: int, 2: string}>
      */
-    private function getAppEtcValues(AdapterInterface $connection): array
+    private function getLockedValues(AdapterInterface $connection): array
     {
-        $system = $this->deploymentConfig->get('system');
-        if (!is_array($system)) {
+        $system = $this->getLockedConfig();
+        if (!$system) {
             return [];
         }
 
@@ -138,7 +151,7 @@ class MigrateTransferPaymentInstructionEmail implements DataPatchInterface
             if (empty($system[$scope]) || !is_array($system[$scope])) {
                 continue;
             }
-            // app/etc names websites and store views by code
+            // app/etc and the environment name websites and store views by code
             $idsByCode = $connection->fetchPairs(
                 $connection->select()->from($this->moduleDataSetup->getTable($table), ['code', $idColumn])
             );
@@ -153,6 +166,20 @@ class MigrateTransferPaymentInstructionEmail implements DataPatchInterface
         }
 
         return $values;
+    }
+
+    /**
+     * The "system" config locked in app/etc, with the CONFIG__ environment variables applied over it
+     *
+     * @return array
+     */
+    private function getLockedConfig(): array
+    {
+        $system = $this->deploymentConfig->get('system');
+        $system = is_array($system) ? $system : [];
+        $environment = $this->environmentConfigSource->get();
+
+        return is_array($environment) && $environment ? array_replace_recursive($system, $environment) : $system;
     }
 
     /**
