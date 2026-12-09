@@ -312,7 +312,6 @@ class RefundGroupTransactionService
         $this->unrecordedRefundsTaken = [];
         $paymentDO = SubjectReader::readPayment($buildSubject);
         $this->amountLeftToRefund = (float)SubjectReader::readAmount($buildSubject);
-        $originalRefundAmount = $this->amountLeftToRefund;
 
         $order = $paymentDO->getOrder()->getOrder();
         $payment = $paymentDO->getPayment();
@@ -344,7 +343,10 @@ class RefundGroupTransactionService
             $this->refundGiftcardTransactionsAutomatically($buildSubject, $order);
         }
 
-        if ($this->amountLeftToRefund >= 0.01 && $originalRefundAmount > $this->amountLeftToRefund) {
+        // Only a mixed payment stores its other payment as a group transaction, and the order's own
+        // transaction key points at the giftcard, so the rest goes to that payment even when no
+        // giftcard is refunded (credit memo with the giftcard at 0, or the giftcard refunded before)
+        if ($this->amountLeftToRefund >= 0.01) {
             $nonGiftcardTransaction = $this->getNonGiftcardGroupTransaction($order);
 
             if ($nonGiftcardTransaction) {

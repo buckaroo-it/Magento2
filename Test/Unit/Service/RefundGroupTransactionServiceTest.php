@@ -250,12 +250,49 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     }
 
     /**
-     * Without any giftcard refund the whole amount is left to the primary payment method.
+     * Credit memo form with the giftcard set to 0: the order's own transaction key is the
+     * giftcard's, so the whole refund goes to the other payment's group transaction.
      */
-    public function testNothingIsSentWhenNoGiftcardIsRefunded(): void
+    public function testGiftcardAtZeroRefundsEverythingOnTheOtherPayment(): void
+    {
+        $this->groupTransaction(null);
+        $this->postGiftcards(['B1DA75BE2400480B86D1D37817B81DB1|fashioncheque|5.00' => '0']);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('afterpay', 'RIVERTYKEY', 34.00)]);
+        $this->groupTransactionResource->expects($this->never())->method('save');
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(39.00), 'amount' => '34.00'];
+
+        $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
+        $this->assertSentRefunds([['afterpay', 34.00, 'RIVERTYKEY']]);
+        $this->assertSame('afterpay', $this->requests[0]['name']);
+        $this->assertTrue($buildSubject['response']['group_transaction_refund_complete']);
+    }
+
+    /**
+     * API refund after the giftcard was fully refunded (its row is no longer listed): the
+     * refund goes to the other payment's group transaction, not to the order's key.
+     */
+    public function testRefundAfterTheGiftcardWasRefundedGoesToTheOtherPayment(): void
     {
         $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
             ->willReturn([$this->row('ideal', 'IDKEY', 40.00)]);
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(50.00), 'amount' => '20.00'];
+
+        $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
+        $this->assertSentRefunds([['ideal', 20.00, 'IDKEY']]);
+        $this->assertTrue($buildSubject['response']['group_transaction_refund_complete']);
+    }
+
+    /**
+     * A failed attempt of another payment is not refunded; the amount stays with the order's method.
+     */
+    public function testRejectedOtherPaymentIsNotRefunded(): void
+    {
+        $failed = $this->row('ideal', 'IDKEY', 40.00);
+        $failed->setData('status', '490');
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$failed]);
 
         $buildSubject = ['payment' => $this->createPaymentDataObject(40.00), 'amount' => '20.00'];
 
