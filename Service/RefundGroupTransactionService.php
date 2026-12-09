@@ -34,9 +34,12 @@ use Buckaroo\Magento2\Model\ResourceModel\Giftcard\Collection as GiftcardCollect
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Payment;
 use Buckaroo\Magento2\Model\PartialPayment\PartialPaymentMethods;
+use Buckaroo\Magento2\Gateway\Validator\RefundPendingApprovalValidator;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ * @SuppressWarnings(PHPMD.ExcessiveClassComplexity)
+ * @SuppressWarnings(PHPMD.ExcessiveParameterList)
  */
 class RefundGroupTransactionService
 {
@@ -117,6 +120,16 @@ class RefundGroupTransactionService
     private $groupTransactionResource;
 
     /**
+     * @var TransactionCurrencyResolver|null
+     */
+    private $transactionCurrencyResolver;
+
+    /**
+     * @var RefundPendingApprovalValidator|null
+     */
+    private $pendingApprovalValidator;
+
+    /**
      * @param PaymentGroupTransaction $paymentGroupTransaction
      * @param BuckarooLog $buckarooLog
      * @param RequestInterface $request
@@ -126,6 +139,8 @@ class RefundGroupTransactionService
      * @param GiftcardCollection $giftcardCollection
      * @param \Buckaroo\Magento2\Model\ResourceModel\GroupTransaction $groupTransactionResource
      * @param HandlerInterface|null $handler
+     * @param TransactionCurrencyResolver|null $transactionCurrencyResolver
+     * @param RefundPendingApprovalValidator|null $pendingApprovalValidator
      */
     public function __construct(
         PaymentGroupTransaction $paymentGroupTransaction,
@@ -136,8 +151,12 @@ class RefundGroupTransactionService
         ClientInterface $clientInterface,
         GiftcardCollection $giftcardCollection,
         \Buckaroo\Magento2\Model\ResourceModel\GroupTransaction $groupTransactionResource,
-        ?HandlerInterface $handler = null
+        ?HandlerInterface $handler = null,
+        ?TransactionCurrencyResolver $transactionCurrencyResolver = null,
+        ?RefundPendingApprovalValidator $pendingApprovalValidator = null
     ) {
+        $this->transactionCurrencyResolver = $transactionCurrencyResolver;
+        $this->pendingApprovalValidator = $pendingApprovalValidator;
         $this->groupTransactionResource = $groupTransactionResource;
         $this->requestDataBuilder = $requestDataBuilder;
         $this->transferFactory = $transferFactory;
@@ -657,7 +676,7 @@ class RefundGroupTransactionService
         $request = $this->requestDataBuilder->build($buildSubject);
         $request['payment_method'] = $paymentMethod;
         $request['name'] = $paymentMethod;
-        $request['amountCredit'] = $amount;
+        $request['amountCredit'] = $this->toTransactionCurrency($buildSubject, $amount);
         $request['originalTransactionKey'] = $originalTransactionKey;
 
         $transferO = $this->transferFactory->create($request);
@@ -666,6 +685,8 @@ class RefundGroupTransactionService
         if ($this->handler) {
             $this->handler->handle($buildSubject, $response);
         }
+
+        $this->handlePendingApproval($buildSubject, $response, $paymentMethod);
 
         if (isset($response['object']) && $response['object']->isSuccess()) {
             $this->buckarooLog->addDebug(sprintf(
@@ -696,6 +717,101 @@ class RefundGroupTransactionService
                 $errorMessage
             ));
         }
+    }
+
+    /**
+     * The remainder in the currency the order was paid in
+     *
+     * Refunds are tracked in base currency, like the amount the regular refund command converts
+     * in AmountCreditDataBuilder::setRefundAmount(): convert by the order's rate only when the
+     * payment was made in the order currency and that differs from the base currency.
+     *
+     * @param array $buildSubject
+     * @param float $baseAmount
+     *
+     * @return float
+     */
+    private function toTransactionCurrency(array $buildSubject, float $baseAmount): float
+    {
+        $paymentDO = SubjectReader::readPayment($buildSubject);
+        $order = $paymentDO->getOrder()->getOrder();
+        if ($order->getOrderCurrencyCode() == $order->getBaseCurrencyCode()) {
+            return $baseAmount;
+        }
+
+        $transactionCurrency = $this->getTransactionCurrencyResolver()->resolve(
+            $order,
+            $paymentDO->getPayment()->getMethodInstance()
+        );
+        if ($transactionCurrency != $order->getOrderCurrencyCode()) {
+            return $baseAmount;
+        }
+
+        return round($baseAmount * $order->getBaseToOrderRate(), 2);
+    }
+
+    /**
+     * A refund Buckaroo holds for approval (794): recorded as the regular refund command does
+     *
+     * RefundPendingApprovalValidator stores the pending refund and adds the order comment;
+     * its message stops the credit memo until the refund is approved in Plaza.
+     *
+     * @param array  $buildSubject
+     * @param array  $response
+     * @param string $paymentMethod
+     *
+     * @throws ClientException
+     */
+    private function handlePendingApproval(array $buildSubject, array $response, string $paymentMethod): void
+    {
+        if (!isset($response['object'])
+            || $response['object']->getStatusCode() !== BuckarooStatusCode::PENDING_APPROVAL
+        ) {
+            return;
+        }
+
+        $result = $this->getPendingApprovalValidator()->validate([
+            'payment'  => SubjectReader::readPayment($buildSubject),
+            'response' => $response,
+        ]);
+        if ($result->isValid()) {
+            return;
+        }
+
+        $this->buckarooLog->addDebug(sprintf(
+            '[REFUND_REMAINING] | Refund waits for approval in Plaza | Method: %s',
+            $paymentMethod
+        ));
+
+        throw new ClientException(__((string)($result->getFailsDescription()[0] ?? '')));
+    }
+
+    /**
+     * Currency resolver, also for instances built without one
+     *
+     * @return TransactionCurrencyResolver
+     */
+    private function getTransactionCurrencyResolver(): TransactionCurrencyResolver
+    {
+        if ($this->transactionCurrencyResolver === null) {
+            $this->transactionCurrencyResolver = ObjectManager::getInstance()->get(TransactionCurrencyResolver::class);
+        }
+
+        return $this->transactionCurrencyResolver;
+    }
+
+    /**
+     * Pending-approval validator, also for instances built without one
+     *
+     * @return RefundPendingApprovalValidator
+     */
+    private function getPendingApprovalValidator(): RefundPendingApprovalValidator
+    {
+        if ($this->pendingApprovalValidator === null) {
+            $this->pendingApprovalValidator = ObjectManager::getInstance()->get(RefundPendingApprovalValidator::class);
+        }
+
+        return $this->pendingApprovalValidator;
     }
 
     /**
