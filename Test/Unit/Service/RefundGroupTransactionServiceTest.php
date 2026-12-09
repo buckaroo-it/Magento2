@@ -33,6 +33,10 @@ use Magento\Payment\Gateway\Http\ClientInterface;
 use Magento\Payment\Gateway\Http\TransferFactoryInterface;
 use Magento\Payment\Gateway\Http\TransferInterface;
 use Magento\Payment\Gateway\Request\BuilderInterface;
+use Magento\Payment\Gateway\Validator\ResultInterface;
+use Magento\Payment\Model\MethodInterface;
+use Buckaroo\Magento2\Gateway\Validator\RefundPendingApprovalValidator;
+use Buckaroo\Magento2\Service\TransactionCurrencyResolver;
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Payment;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -89,6 +93,16 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     private $refundResults = [];
 
     /**
+     * @var int|null status code Buckaroo answers with, instead of 190/490
+     */
+    private $statusCode;
+
+    /**
+     * @var array arguments the service is built with
+     */
+    private $constructorArguments = [];
+
+    /**
      * @var mixed object manager instance before the test
      */
     private $previousObjectManager;
@@ -119,7 +133,7 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
             $accepted = $this->refundResults ? array_shift($this->refundResults) : $this->refundAccepted;
             $response = $this->getFakeMock(TransactionResponse::class)->getMock();
             $response->method('isSuccess')->willReturn($accepted);
-            $response->method('getStatusCode')->willReturn($accepted ? 190 : 490);
+            $response->method('getStatusCode')->willReturn($this->statusCode ?? ($accepted ? 190 : 490));
             $response->method('getSomeError')->willReturn('Refund rejected');
             return ['object' => $response];
         });
@@ -137,7 +151,7 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
 
         $this->previousObjectManager = $this->getObjectManagerInstance();
 
-        $this->service = new RefundGroupTransactionService(
+        $this->constructorArguments = [
             $this->paymentGroupTransaction,
             $this->getFakeMock(BuckarooLoggerInterface::class)->getMock(),
             $this->request,
@@ -145,8 +159,10 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
             $transferFactory,
             $client,
             $giftcardCollection,
-            $this->groupTransactionResource
-        );
+            $this->groupTransactionResource,
+        ];
+        $this->statusCode = null;
+        $this->service = new RefundGroupTransactionService(...$this->constructorArguments);
         $this->service->setAmountLeftToRefund(40.05);
     }
 
@@ -250,18 +266,156 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     }
 
     /**
-     * Without any giftcard refund the whole amount is left to the primary payment method.
+     * Credit memo form with the giftcard set to 0: the order's own transaction key is the
+     * giftcard's, so the whole refund goes to the other payment's group transaction.
      */
-    public function testNothingIsSentWhenNoGiftcardIsRefunded(): void
+    public function testGiftcardAtZeroRefundsEverythingOnTheOtherPayment(): void
+    {
+        $this->groupTransaction(null);
+        $this->postGiftcards(['B1DA75BE2400480B86D1D37817B81DB1|fashioncheque|5.00' => '0']);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('afterpay', 'RIVERTYKEY', 34.00)]);
+        $this->groupTransactionResource->expects($this->never())->method('save');
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(39.00), 'amount' => '34.00'];
+
+        $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
+        $this->assertSentRefunds([['afterpay', 34.00, 'RIVERTYKEY']]);
+        $this->assertSame('afterpay', $this->requests[0]['name']);
+        $this->assertTrue($buildSubject['response']['group_transaction_refund_complete']);
+    }
+
+    /**
+     * API refund after the giftcard was fully refunded (its row is no longer listed): the
+     * refund goes to the other payment's group transaction, not to the order's key.
+     */
+    public function testRefundAfterTheGiftcardWasRefundedGoesToTheOtherPayment(): void
     {
         $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
             ->willReturn([$this->row('ideal', 'IDKEY', 40.00)]);
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(50.00), 'amount' => '20.00'];
+
+        $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
+        $this->assertSentRefunds([['ideal', 20.00, 'IDKEY']]);
+        $this->assertTrue($buildSubject['response']['group_transaction_refund_complete']);
+    }
+
+    /**
+     * A failed attempt of another payment is not refunded; the amount stays with the order's method.
+     */
+    public function testRejectedOtherPaymentIsNotRefunded(): void
+    {
+        $failed = $this->row('ideal', 'IDKEY', 40.00);
+        $failed->setData('status', '490');
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$failed]);
 
         $buildSubject = ['payment' => $this->createPaymentDataObject(40.00), 'amount' => '20.00'];
 
         $this->assertSame(20.0, $this->service->refundGroupTransactions($buildSubject));
         $this->assertSame([], $this->sent);
         $this->assertArrayNotHasKey('response', $buildSubject);
+    }
+
+    /**
+     * The remainder is tracked in base currency; the other payment was made in the order
+     * currency, so its refund is converted by the order's rate, as the regular refund does.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('otherPaymentCurrencyProvider')]
+    public function testOtherPaymentIsRefundedInTheCurrencyItWasPaidIn(
+        string $transactionCurrency,
+        float $expected
+    ): void {
+        $resolver = $this->getFakeMock(TransactionCurrencyResolver::class)->getMock();
+        $resolver->method('resolve')->willReturn($transactionCurrency);
+        $service = $this->serviceWith($resolver, null);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('ideal', 'IDKEY', 44.00)]);
+
+        $buildSubject = [
+            'payment' => $this->createPaymentDataObject(54.00, ['currency' => ['EUR', 'USD', 1.08374]]),
+            'amount'  => 20.00,
+        ];
+
+        $this->assertSame(0, $service->refundGroupTransactions($buildSubject));
+        $this->assertSentRefunds([['ideal', $expected, 'IDKEY']]);
+    }
+
+    public static function otherPaymentCurrencyProvider(): array
+    {
+        return [
+            'paid in the order currency' => ['USD', 21.67],
+            'paid in the base currency'  => ['EUR', 20.00],
+        ];
+    }
+
+    /**
+     * A refund of the other payment that waits for approval in Plaza is recorded by the
+     * pending-approval validator, and its message stops the credit memo.
+     */
+    public function testPendingApprovalOfTheOtherPaymentStopsWithItsMessage(): void
+    {
+        $result = $this->getFakeMock(ResultInterface::class)->getMock();
+        $result->method('isValid')->willReturn(false);
+        $result->method('getFailsDescription')->willReturn(['Refund has been initiated, but it needs to be approved']);
+        $validator = $this->getFakeMock(RefundPendingApprovalValidator::class)->getMock();
+        $validator->expects($this->once())->method('validate')
+            ->with($this->callback(static function (array $subject) {
+                return $subject['response']['object']->getStatusCode() === 794
+                    && $subject['payment'] instanceof PaymentDataObjectInterface;
+            }))
+            ->willReturn($result);
+        $service = $this->serviceWith(null, $validator);
+        $this->statusCode = 794;
+        $this->refundAccepted = false;
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('ideal', 'IDKEY', 44.00)]);
+
+        $this->expectException(ClientException::class);
+        $this->expectExceptionMessage('Refund has been initiated, but it needs to be approved');
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(54.00), 'amount' => 20.00];
+        $service->refundGroupTransactions($buildSubject);
+    }
+
+    /**
+     * Without related transactions the validator lets a 794 through; it is then a failed refund.
+     */
+    public function testPendingApprovalWithoutRelatedTransactionsIsAFailedRefund(): void
+    {
+        $result = $this->getFakeMock(ResultInterface::class)->getMock();
+        $result->method('isValid')->willReturn(true);
+        $validator = $this->getFakeMock(RefundPendingApprovalValidator::class)->getMock();
+        $validator->method('validate')->willReturn($result);
+        $service = $this->serviceWith(null, $validator);
+        $this->statusCode = 794;
+        $this->refundAccepted = false;
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('ideal', 'IDKEY', 44.00)]);
+
+        $this->expectException(ClientException::class);
+        $this->expectExceptionMessage('Buckaroo refund failed for ideal (Status 794): Refund rejected');
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(54.00), 'amount' => 20.00];
+        $service->refundGroupTransactions($buildSubject);
+    }
+
+    /**
+     * A rejected refund of the other payment never reaches the pending-approval validator.
+     */
+    public function testRejectedOtherPaymentSkipsThePendingApprovalValidator(): void
+    {
+        $validator = $this->getFakeMock(RefundPendingApprovalValidator::class)->getMock();
+        $validator->expects($this->never())->method('validate');
+        $service = $this->serviceWith(null, $validator);
+        $this->refundAccepted = false;
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('ideal', 'IDKEY', 44.00)]);
+
+        $this->expectException(ClientException::class);
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(54.00), 'amount' => 20.00];
+        $service->refundGroupTransactions($buildSubject);
     }
 
     /**
@@ -884,6 +1038,19 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     }
 
     /**
+     * The service with a currency resolver and pending-approval validator
+     *
+     * @param TransactionCurrencyResolver|null    $resolver
+     * @param RefundPendingApprovalValidator|null $validator
+     *
+     * @return RefundGroupTransactionService
+     */
+    private function serviceWith($resolver, $validator): RefundGroupTransactionService
+    {
+        return new RefundGroupTransactionService(...array_merge($this->constructorArguments, [null, $resolver, $validator]));
+    }
+
+    /**
      * @return GroupTransaction
      */
     private function emptyRow(): GroupTransaction
@@ -919,6 +1086,12 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
         $order->method('getStoreId')->willReturn('1');
         $order->method('getCustomerEmail')->willReturn('jan@example.com');
         $order->method('getCreditmemosCollection')->willReturn($creditmemos);
+        if (isset($options['currency'])) {
+            [$baseCurrency, $orderCurrency, $rate] = $options['currency'];
+            $order->method('getBaseCurrencyCode')->willReturn($baseCurrency);
+            $order->method('getOrderCurrencyCode')->willReturn($orderCurrency);
+            $order->method('getBaseToOrderRate')->willReturn($rate);
+        }
         if (isset($options['lastname'])) {
             $order->method('getBillingAddress')->willReturn(new DataObject(['lastname' => $options['lastname']]));
         }
@@ -931,6 +1104,7 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
             $payment = $this->getFakeMock(Payment::class)->getMock();
             $payment->method('getMethod')->willReturn('buckaroo_magento2_voucher');
             $payment->method('getAdditionalInformation')->willReturn(null);
+            $payment->method('getMethodInstance')->willReturn($this->getFakeMock(MethodInterface::class)->getMock());
         }
 
         $paymentDO = $this->getFakeMock(PaymentDataObjectInterface::class)->getMock();
