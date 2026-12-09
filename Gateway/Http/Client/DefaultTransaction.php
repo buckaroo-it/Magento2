@@ -36,6 +36,9 @@ use Throwable;
  */
 class DefaultTransaction implements ClientInterface
 {
+    /** Buckaroo sub-status "An additional action is required": the shopper must still act (3D Secure) */
+    private const SUBCODE_ADDITIONAL_ACTION_REQUIRED = 'S002';
+
     /**
      * @var LoggerInterface
      */
@@ -132,7 +135,9 @@ class DefaultTransaction implements ClientInterface
             if ($failure->isOutcomeUnknown()) {
                 $resolved = $this->resolveLostAnswer($paymentMethod, $data, $startedAt);
                 if ($resolved !== null) {
+                    // Set first: the payment log in finally must show the transaction even when it fails below
                     $response['object'] = $resolved;
+                    $this->failWhenShopperActionIsLost($resolved, $e);
                     return $response;
                 }
 
@@ -223,6 +228,45 @@ class DefaultTransaction implements ClientInterface
             $data,
             $startedAt,
             $wasTest === null ? null : (bool)$wasTest
+        );
+    }
+
+    /**
+     * The found transaction waits for the shopper (3D Secure), but there is no way to send them there
+     *
+     * The lookup reports a card payment that needs 3D Secure as 791 with sub-code S002 ("An additional action is
+     * required"). Status 790 alone is not enough: a direct debit is briefly 790 right after it is created and is
+     * then collected without the shopper, so failing it would cancel an order that gets paid.
+     *
+     * Buckaroo's status lookup does not return the RequiredAction of the lost answer, so the redirect is gone.
+     * Nothing is charged before the shopper completes that step: the payment can safely fail and be tried again.
+     * Treating it as an answer would send the shopper to the success page with an order that is never paid.
+     *
+     * @param TransactionResponse $resolved
+     * @param SdkException        $cause
+     *
+     * @throws ClientException
+     *
+     * @return void
+     */
+    private function failWhenShopperActionIsLost(TransactionResponse $resolved, SdkException $cause): void
+    {
+        if ($resolved->getSubStatusCode() !== self::SUBCODE_ADDITIONAL_ACTION_REQUIRED || $resolved->hasRedirect()) {
+            return;
+        }
+
+        $this->logger->warning(sprintf(
+            'Buckaroo transaction %s waits for the shopper (status %s), but its redirect was lost with the answer',
+            (string)$resolved->getTransactionKey(),
+            (string)$resolved->getStatusCode()
+        ));
+
+        throw new ClientException(
+            __(
+                'Unfortunately an error occurred while processing your payment. Please try again. '
+                . 'If this error persists, please choose a different payment method.'
+            ),
+            $cause
         );
     }
 
