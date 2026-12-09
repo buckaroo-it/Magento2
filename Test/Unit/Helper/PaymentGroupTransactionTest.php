@@ -120,6 +120,19 @@ class PaymentGroupTransactionTest extends TestCase
         $this->assertSame([['order_id', ['eq' => '000000042']]], $this->filters);
     }
 
+    /**
+     * Failed and fully refunded rows are included, renumbered from 0
+     */
+    public function testAllGroupTransactionItemsKeepFullyRefundedOnes(): void
+    {
+        $failed = $this->transaction(['amount' => '10.00', 'refunded_amount' => null, 'status' => '490']);
+        $refunded = $this->transaction(['amount' => '5.00', 'refunded_amount' => '5.00', 'status' => '190']);
+        $this->modelCollection([25 => $refunded, 26 => $failed]);
+
+        $this->assertSame([$refunded, $failed], $this->helper->getAllGroupTransactionItems('000000042'));
+        $this->assertSame([['order_id', ['eq' => '000000042']]], $this->filters);
+    }
+
     public function testIsGroupTransactionWhenAnAmountIsLeft(): void
     {
         $this->modelCollection([$this->transaction(['amount' => '1.00', 'refunded_amount' => '0.50'])]);

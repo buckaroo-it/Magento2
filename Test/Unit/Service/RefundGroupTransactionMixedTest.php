@@ -112,6 +112,7 @@ class RefundGroupTransactionMixedTest extends TestCase
     {
         $groupTransaction = $this->createMock(PaymentGroupTransaction::class);
         $groupTransaction->method('getAnyGroupTransactionItems')->willReturn(array_values($items));
+        $groupTransaction->method('getAllGroupTransactionItems')->willReturn(array_values($items));
         $groupTransaction->method('getGroupTransactionByTrxId')->willReturnCallback(
             function (string $key) use ($items) {
                 return $items[$key];
