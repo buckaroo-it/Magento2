@@ -603,14 +603,15 @@ class RefundGroupTransactionService
      * Get the non-giftcard payment transaction from group_transaction table
      *
      * For mixed payments (giftcard + another method), multiple group transactions exist.
-     * This method finds and returns the non-giftcard transaction (e.g., ideal).
+     * This method finds and returns the non-giftcard transaction (e.g., ideal), also once it is
+     * fully refunded, so a later refund is stopped by the cap instead of going to the order's own key.
      *
      * @param Order $order
      * @return GroupTransaction|null Group transaction object or null if not found
      */
     private function getNonGiftcardGroupTransaction($order)
     {
-        $groupTransactions = $this->paymentGroupTransaction->getAnyGroupTransactionItems($order->getIncrementId());
+        $groupTransactions = $this->paymentGroupTransaction->getAllGroupTransactionItems($order->getIncrementId());
 
         foreach ($groupTransactions as $transaction) {
             $servicecode = $transaction->getData('servicecode');

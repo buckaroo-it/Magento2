@@ -54,6 +54,11 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     protected $instanceClass = RefundGroupTransactionService::class;
 
     /**
+     * @var GroupTransaction[]|null every group transaction of the order, when it differs from the listed ones
+     */
+    private $allRows;
+
+    /**
      * @var PaymentGroupTransaction|MockObject
      */
     private $paymentGroupTransaction;
@@ -113,6 +118,11 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
         parent::setUp();
 
         $this->paymentGroupTransaction = $this->getFakeMock(PaymentGroupTransaction::class)->getMock();
+        // Every row of the order: the listed ones, unless a test adds fully refunded rows
+        $this->paymentGroupTransaction->method('getAllGroupTransactionItems')->willReturnCallback(
+            fn ($orderId) => $this->allRows
+                ?? array_values($this->paymentGroupTransaction->getAnyGroupTransactionItems($orderId))
+        );
         $this->groupTransactionResource = $this->getFakeMock(GroupTransactionResource::class)->getMock();
 
         $requestDataBuilder = $this->getFakeMock(BuilderInterface::class)->getMock();
@@ -352,7 +362,12 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
         // A rejected giftcard attempt has nothing to refund and does not lower the rest
         $failed = $this->row('fashioncheque', 'FAILEDKEY', 50.00);
         $failed->setData('status', '490');
-        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$failed, $giftcard, $ideal]);
+        $this->allRows = [$failed, $giftcard, $ideal];
+        // Like the helper, the listed rows leave out fully refunded ones
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn(array_filter(
+            $this->allRows,
+            static fn (GroupTransaction $row) => $row->getAmount() - $row->getRefundedAmount() > 0
+        ));
         $this->paymentGroupTransaction->method('getGroupTransactionByTrxId')->with('GCKEY')->willReturn($giftcard);
 
         $buildSubject = ['payment' => $this->createPaymentDataObject(40.00), 'amount' => $amount];
@@ -430,6 +445,26 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
 
         $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
         $this->assertSentRefunds([['fashioncheque', 10.00, 'UNKNOWNKEY'], ['ideal', 30.00, 'IDKEY']]);
+    }
+
+    /**
+     * Once the other payment is fully refunded the helper no longer lists it; a later refund is still
+     * stopped by the cap instead of going to the order's own transaction key.
+     */
+    public function testRefundAfterTheOtherPaymentWasFullyRefundedStops(): void
+    {
+        $this->allRows = [$this->row('ideal', 'IDKEY', 30.00, 30.00)];
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([]);
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(40.00), 'amount' => '5.00'];
+
+        $this->expectException(ClientException::class);
+        $this->expectExceptionMessage('The credit memo refunds 5.00 on ideal, but only 0.00 is left on that payment.');
+        try {
+            $this->service->refundGroupTransactions($buildSubject);
+        } finally {
+            $this->assertSame([], $this->sent);
+        }
     }
 
     /**

@@ -320,17 +320,28 @@ class PaymentGroupTransaction extends AbstractHelper
      */
     public function getAnyGroupTransactionItems($orderId)
     {
+        return array_filter($this->getAllGroupTransactionItems($orderId), function ($item) {
+            return (float)$item['amount'] - (float)$item['refunded_amount'] > 0;
+        });
+    }
+
+    /**
+     * Every group transaction of an order, failed and fully refunded ones included
+     *
+     * @param string|int $orderId
+     *
+     * @return GroupTransaction[]
+     */
+    public function getAllGroupTransactionItems($orderId): array
+    {
         $collection = $this->groupTransactionFactory->create()
             ->getCollection()
             ->addFieldToFilter(
                 'order_id',
                 ['eq' => $orderId]
             );
-        $items = array_values($collection->getItems());
 
-        return array_filter($items, function ($item) {
-            return (float)$item['amount'] - (float)$item['refunded_amount'] > 0;
-        });
+        return array_values($collection->getItems());
     }
 
     /**
