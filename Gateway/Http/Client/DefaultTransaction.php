@@ -135,8 +135,9 @@ class DefaultTransaction implements ClientInterface
             if ($failure->isOutcomeUnknown()) {
                 $resolved = $this->resolveLostAnswer($paymentMethod, $data, $startedAt);
                 if ($resolved !== null) {
-                    $this->failWhenShopperActionIsLost($resolved, $e);
+                    // Set first: the payment log in finally must show the transaction even when it fails below
                     $response['object'] = $resolved;
+                    $this->failWhenShopperActionIsLost($resolved, $e);
                     return $response;
                 }
 

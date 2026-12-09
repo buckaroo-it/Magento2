@@ -410,6 +410,11 @@ class DefaultTransactionTest extends BaseTest
             ->method('warning')
             ->with($this->stringContains('FA376AF205ED452D973837B45A2AF4DD'));
 
+        // The payment log keeps the transaction that was found, although the payment fails
+        $this->paymentLoggerMock->expects($this->once())
+            ->method('debug')
+            ->with($this->callback(static fn (array $log): bool => $log['response'] === (array)$resolved));
+
         try {
             $this->createClientWithLostAnswer($resolved)
                 ->placeRequest($this->createTransfer(['payment_method' => 'creditcards', 'invoice' => '000003536']));
