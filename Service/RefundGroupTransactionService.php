@@ -348,7 +348,17 @@ class RefundGroupTransactionService
             return $this->refundSingleGiftcard($buildSubject, $payment);
         }
 
-        $requestParams = $this->request->getParams();
+        $requestParams = (array)$this->request->getParams();
+        $nonGiftcardTransaction = $this->getNonGiftcardGroupTransaction($order);
+        if ($nonGiftcardTransaction) {
+            // Checked before any leg is refunded, so a giftcard is never paid out for a credit memo that stops
+            $this->assertOtherPaymentCovers(
+                $buildSubject,
+                $nonGiftcardTransaction,
+                $this->amountLeftToRefund - $this->plannedGiftcardRefund($order, $requestParams)
+            );
+        }
+
         if (!empty($requestParams['creditmemo']['buckaroo_already_paid'])) {
             // Admin backend flow: giftcard amounts are explicitly specified in the creditmemo form
             foreach ($requestParams['creditmemo']['buckaroo_already_paid'] as $transaction => $giftCardValue) {
@@ -365,20 +375,17 @@ class RefundGroupTransactionService
         // Only a mixed payment stores its other payment as a group transaction, and the order's own
         // transaction key points at the giftcard, so the rest goes to that payment even when no
         // giftcard is refunded (credit memo with the giftcard at 0, or the giftcard refunded before)
-        if ($this->amountLeftToRefund >= 0.01) {
-            $nonGiftcardTransaction = $this->getNonGiftcardGroupTransaction($order);
+        if ($this->amountLeftToRefund >= 0.01 && $nonGiftcardTransaction) {
+            $transactionMethod = strtolower($nonGiftcardTransaction->getData('servicecode'));
 
-            if ($nonGiftcardTransaction) {
-                $transactionMethod = strtolower($nonGiftcardTransaction->getData('servicecode'));
-
-                $this->refundRemainingAmount(
-                    $buildSubject,
-                    $transactionMethod,
-                    $this->amountLeftToRefund,
-                    $nonGiftcardTransaction->getData('transaction_id')
-                );
-                $this->amountLeftToRefund = 0;
-            }
+            $this->refundRemainingAmount(
+                $buildSubject,
+                $transactionMethod,
+                $this->amountLeftToRefund,
+                $nonGiftcardTransaction->getData('transaction_id'),
+                $nonGiftcardTransaction
+            );
+            $this->amountLeftToRefund = 0;
         }
 
         if ($this->amountLeftToRefund >= 0.01) {
@@ -645,6 +652,7 @@ class RefundGroupTransactionService
      * @param string $paymentMethod Payment method code (e.g., 'ideal')
      * @param float $amount Amount to refund
      * @param string $originalTransactionKey Transaction key from group_transaction table
+     * @param GroupTransaction $groupTransaction The other payment's group transaction, to record the refund on
      *
      * @throws ClientException
      * @throws ConverterException
@@ -653,7 +661,8 @@ class RefundGroupTransactionService
         array $buildSubject,
         string $paymentMethod,
         float $amount,
-        string $originalTransactionKey
+        string $originalTransactionKey,
+        $groupTransaction
     ): void {
         if (!$originalTransactionKey) {
             $this->buckarooLog->addDebug(sprintf(
@@ -663,11 +672,14 @@ class RefundGroupTransactionService
             return;
         }
 
+        $remainder = $amount;
+
         // A refund of this part that Buckaroo carried out in an attempt whose credit memo failed
         $covered = min($amount, $this->takeUnrecordedRefund($buildSubject, $originalTransactionKey, $paymentMethod));
         if ($covered >= 0.01) {
             $amount -= $covered;
             if ($amount < 0.01) {
+                $this->recordRefunded($buildSubject, $groupTransaction, $remainder);
                 return;
             }
         }
@@ -695,6 +707,9 @@ class RefundGroupTransactionService
                 $amount,
                 $response['object']->getStatusCode()
             ));
+
+            // Recorded as for giftcards, so a later refund is checked against what is left
+            $this->recordRefunded($buildSubject, $groupTransaction, $remainder);
         } else {
             // Refund FAILED — throw exception to prevent credit memo creation
             $errorMessage = isset($response['object'])
@@ -717,6 +732,111 @@ class RefundGroupTransactionService
                 $errorMessage
             ));
         }
+    }
+
+    /**
+     * Stop when the rest of the refund is more than is left on the other payment of a mixed order
+     *
+     * The group transaction holds what Buckaroo charged (in the transaction currency) and what was refunded on it.
+     *
+     * @param array            $buildSubject
+     * @param GroupTransaction $groupTransaction
+     * @param float            $remainder in base currency
+     *
+     * @throws ClientException
+     */
+    private function assertOtherPaymentCovers(array $buildSubject, $groupTransaction, float $remainder): void
+    {
+        $requested = $this->toTransactionCurrency($buildSubject, $remainder);
+        $left = max(0.0, $this->getLeftOnTransaction($groupTransaction));
+        // Compared in whole cents, so float differences such as 10.01 - 10.00 do not count
+        if (round($requested * 100) <= round($left * 100)) {
+            return;
+        }
+
+        $servicecode = $groupTransaction->getServicecode();
+        $this->buckarooLog->addWarning(sprintf(
+            '[REFUND_REMAINING] | Refund stopped: %.2f asked on %s (%s), %.2f left on it',
+            $requested,
+            $servicecode,
+            $groupTransaction->getTransactionId(),
+            $left
+        ));
+
+        // A ClientException's message reaches the admin; GatewayCommand replaces any other one
+        throw new ClientException(__(
+            'The credit memo refunds %1 on %2, but only %3 is left on that payment. '
+            . 'Refund the rest on the giftcard or voucher, or lower the credit memo.',
+            sprintf('%.2f', $requested),
+            $servicecode,
+            sprintf('%.2f', $left)
+        ));
+    }
+
+    /**
+     * What the giftcard and voucher legs will refund in this request, worked out before anything is sent
+     *
+     * Each posted row (createRefundGroupRequest()) or, for API refunds, each successful giftcard
+     * (refundGiftcardTransactionsAutomatically()) takes at most what is left on it, and together
+     * they take at most the amount being refunded.
+     *
+     * @param Order $order
+     * @param array $requestParams
+     *
+     * @return float in base currency
+     */
+    private function plannedGiftcardRefund(Order $order, array $requestParams): float
+    {
+        $planned = 0.0;
+
+        if (!empty($requestParams['creditmemo']['buckaroo_already_paid'])) {
+            foreach ($requestParams['creditmemo']['buckaroo_already_paid'] as $transaction => $giftCardValue) {
+                $groupTransaction = $this->paymentGroupTransaction->getGroupTransactionByTrxId(
+                    explode('|', (string)$transaction)[0]
+                );
+                $value = (float)$giftCardValue;
+                if ($groupTransaction->getEntityId()) {
+                    $value = min($value, $this->getLeftOnTransaction($groupTransaction));
+                }
+                $planned += max(0.0, $value);
+            }
+        } else {
+            $items = $this->paymentGroupTransaction->getAnyGroupTransactionItems($order->getIncrementId());
+            foreach ($items as $transaction) {
+                if ($this->isSuccessful($transaction) && $this->isGiftcardService($transaction->getServicecode())) {
+                    $planned += max(0.0, $this->getLeftOnTransaction($transaction));
+                }
+            }
+        }
+
+        return min($planned, $this->amountLeftToRefund);
+    }
+
+    /**
+     * Amount charged on a group transaction minus what was refunded on it
+     *
+     * @param GroupTransaction $groupTransaction
+     *
+     * @return float
+     */
+    private function getLeftOnTransaction($groupTransaction): float
+    {
+        return $groupTransaction->getAmount() - $groupTransaction->getRefundedAmount();
+    }
+
+    /**
+     * Add a refund of the other payment to its group transaction, in the currency it was charged in
+     *
+     * @param array            $buildSubject
+     * @param GroupTransaction $groupTransaction
+     * @param float            $baseAmount
+     */
+    private function recordRefunded(array $buildSubject, $groupTransaction, float $baseAmount): void
+    {
+        $groupTransaction->setRefundedAmount(
+            $groupTransaction->getRefundedAmount() + $this->toTransactionCurrency($buildSubject, $baseAmount)
+        );
+        $this->groupTransactionResource->save($groupTransaction);
     }
 
     /**

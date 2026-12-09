@@ -273,9 +273,9 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     {
         $this->groupTransaction(null);
         $this->postGiftcards(['B1DA75BE2400480B86D1D37817B81DB1|fashioncheque|5.00' => '0']);
-        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
-            ->willReturn([$this->row('afterpay', 'RIVERTYKEY', 34.00)]);
-        $this->groupTransactionResource->expects($this->never())->method('save');
+        $riverty = $this->row('afterpay', 'RIVERTYKEY', 34.00);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$riverty]);
+        $this->groupTransactionResource->expects($this->once())->method('save')->with($riverty);
 
         $buildSubject = ['payment' => $this->createPaymentDataObject(39.00), 'amount' => '34.00'];
 
@@ -283,6 +283,204 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->assertSentRefunds([['afterpay', 34.00, 'RIVERTYKEY']]);
         $this->assertSame('afterpay', $this->requests[0]['name']);
         $this->assertTrue($buildSubject['response']['group_transaction_refund_complete']);
+        $this->assertSame(34.0, $riverty->getRefundedAmount());
+    }
+
+    /**
+     * Giftcard €5 + Riverty €34, credit memo of €39 with the giftcard at 0: €39 does not fit on the
+     * €34 Riverty payment, so the credit memo stops before any refund is sent.
+     */
+    public function testRefundAboveWhatIsLeftOnTheOtherPaymentStopsBeforeSending(): void
+    {
+        $this->groupTransaction(null);
+        $this->postGiftcards(['B1DA75BE2400480B86D1D37817B81DB1|fashioncheque|5.00' => '0']);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('afterpay', 'RIVERTYKEY', 34.00)]);
+        $this->groupTransactionResource->expects($this->never())->method('save');
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(39.00), 'amount' => '39.00'];
+
+        try {
+            $this->service->refundGroupTransactions($buildSubject);
+            $this->fail('The refund was not stopped');
+        } catch (ClientException $e) {
+            $this->assertSame(
+                'The credit memo refunds 39.00 on afterpay, but only 34.00 is left on that payment. '
+                . 'Refund the rest on the giftcard or voucher, or lower the credit memo.',
+                $e->getMessage()
+            );
+        }
+        $this->assertSame([], $this->sent);
+    }
+
+    /**
+     * The giftcard posted in the form is not refunded either when the rest does not fit on the
+     * other payment, because that payment was partly refunded before.
+     */
+    public function testGiftcardIsNotRefundedWhenTheRestDoesNotFitOnTheOtherPayment(): void
+    {
+        $this->groupTransaction(null);
+        $this->postGiftcards(['B1DA75BE2400480B86D1D37817B81DB1|fashioncheque|10.00' => '10.00']);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('ideal', 'IDKEY', 30.00, 0.02)]);
+        $this->groupTransactionResource->expects($this->never())->method('save');
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(40.00), 'amount' => 40.00];
+
+        $this->expectException(ClientException::class);
+        $this->expectExceptionMessage('The credit memo refunds 30.00 on ideal, but only 29.98 is left on that payment.');
+        try {
+            $this->service->refundGroupTransactions($buildSubject);
+        } finally {
+            $this->assertSame([], $this->sent);
+        }
+    }
+
+    /**
+     * API refund: giftcards are refunded first up to what is left on them, the rest must fit on the other payment.
+     *
+     * @param float      $amount
+     * @param float|null $otherRefunded
+     * @param array|null $expected sent refunds, null when the refund stops
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('automaticCapProvider')]
+    public function testAutomaticRefundIsCappedAtTheOtherPayment(float $amount, ?float $otherRefunded, ?array $expected): void
+    {
+        $ideal = $this->row('ideal', 'IDKEY', 30.00, $otherRefunded);
+        $giftcard = $this->row('fashioncheque', 'GCKEY', 10.00, 4.00);
+        // A rejected giftcard attempt has nothing to refund and does not lower the rest
+        $failed = $this->row('fashioncheque', 'FAILEDKEY', 50.00);
+        $failed->setData('status', '490');
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$failed, $giftcard, $ideal]);
+        $this->paymentGroupTransaction->method('getGroupTransactionByTrxId')->with('GCKEY')->willReturn($giftcard);
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(40.00), 'amount' => $amount];
+
+        if ($expected === null) {
+            $this->expectException(ClientException::class);
+        }
+        try {
+            $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
+        } finally {
+            $this->assertSentRefunds($expected ?? []);
+        }
+        $this->assertEqualsWithDelta(round($amount - 6.00 + (float)$otherRefunded, 2), $ideal->getRefundedAmount(), 0.0001);
+    }
+
+    public static function automaticCapProvider(): array
+    {
+        return [
+            'the rest fits exactly'          => [36.00, null, [['fashioncheque', 6.00, 'GCKEY'], ['ideal', 30.00, 'IDKEY']]],
+            'the rest fits after a refund'   => [16.01, 19.99, [['fashioncheque', 6.00, 'GCKEY'], ['ideal', 10.01, 'IDKEY']]],
+            'a cent more than is left'       => [16.02, 19.99, null],
+            'nothing is left on the payment' => [7.00, 30.00, null],
+        ];
+    }
+
+    /**
+     * A posted giftcard takes at most what is left on it; the rest must fit on the other payment.
+     *
+     * @param float      $amount
+     * @param array|null $expected sent refunds, null when the refund stops
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('partlyRefundedGiftcardProvider')]
+    public function testPostedGiftcardTakesWhatIsLeftOnItBeforeTheCap(float $amount, ?array $expected): void
+    {
+        $this->groupTransaction(9.50);
+        $this->postGiftcards(['B1DA75BE2400480B86D1D37817B81DB1|fashioncheque|10.00' => '10.00']);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('ideal', 'IDKEY', 30.00)]);
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(40.00), 'amount' => $amount];
+
+        if ($expected === null) {
+            $this->expectException(ClientException::class);
+            $this->expectExceptionMessage('The credit memo refunds 30.01 on ideal, but only 30.00 is left on that payment.');
+        }
+        try {
+            $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
+            $this->assertSame(0.0, $this->service->getAmountLeftToRefund());
+        } finally {
+            $this->assertSentRefunds($expected ?? []);
+        }
+    }
+
+    public static function partlyRefundedGiftcardProvider(): array
+    {
+        $fashioncheque = 'B1DA75BE2400480B86D1D37817B81DB1';
+
+        return [
+            'the rest fits'            => [30.50, [['fashioncheque', 0.50, $fashioncheque], ['ideal', 30.00, 'IDKEY']]],
+            'a cent more than is left' => [30.51, null],
+        ];
+    }
+
+    /**
+     * A posted row without a stored group transaction is refunded as posted, so it lowers the rest.
+     */
+    public function testPostedGiftcardWithoutGroupTransactionLowersTheRest(): void
+    {
+        $this->paymentGroupTransaction->method('getGroupTransactionByTrxId')->willReturn($this->emptyRow());
+        $this->postGiftcards(['UNKNOWNKEY|fashioncheque|10.00' => '10.00']);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
+            ->willReturn([$this->row('ideal', 'IDKEY', 30.00)]);
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(40.00), 'amount' => 40.00];
+
+        $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
+        $this->assertSentRefunds([['fashioncheque', 10.00, 'UNKNOWNKEY'], ['ideal', 30.00, 'IDKEY']]);
+    }
+
+    /**
+     * A second partial refund adds to what was refunded on the other payment before.
+     */
+    public function testPartialRefundOfTheOtherPaymentAddsToWhatWasRefunded(): void
+    {
+        $ideal = $this->row('ideal', 'IDKEY', 40.00, 12.50);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$ideal]);
+        $this->groupTransactionResource->expects($this->once())->method('save')->with($ideal);
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(50.00), 'amount' => '7.25'];
+
+        $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
+        $this->assertSentRefunds([['ideal', 7.25, 'IDKEY']]);
+        $this->assertSame(19.75, $ideal->getRefundedAmount());
+    }
+
+    /**
+     * A refund of the other payment that fails or waits for approval is not recorded.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('unsuccessfulOtherPaymentProvider')]
+    public function testUnsuccessfulRefundOfTheOtherPaymentIsNotRecorded(int $statusCode): void
+    {
+        $result = $this->getFakeMock(ResultInterface::class)->getMock();
+        $result->method('isValid')->willReturn(false);
+        $result->method('getFailsDescription')->willReturn(['Refund has been initiated, but it needs to be approved']);
+        $validator = $this->getFakeMock(RefundPendingApprovalValidator::class)->getMock();
+        $validator->method('validate')->willReturn($result);
+        $service = $this->serviceWith(null, $validator);
+        $this->statusCode = $statusCode;
+        $this->refundAccepted = false;
+        $ideal = $this->row('ideal', 'IDKEY', 40.00, 5.00);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$ideal]);
+        $this->groupTransactionResource->expects($this->never())->method('save');
+
+        $buildSubject = ['payment' => $this->createPaymentDataObject(50.00), 'amount' => '10.00'];
+
+        try {
+            $service->refundGroupTransactions($buildSubject);
+            $this->fail('The failed refund did not stop the credit memo');
+        } catch (ClientException $e) {
+            $this->assertSame(5.0, $ideal->getRefundedAmount());
+        }
+    }
+
+    public static function unsuccessfulOtherPaymentProvider(): array
+    {
+        return [
+            'rejected'         => [490],
+            'pending approval' => [794],
+        ];
     }
 
     /**
@@ -329,8 +527,8 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
         $resolver = $this->getFakeMock(TransactionCurrencyResolver::class)->getMock();
         $resolver->method('resolve')->willReturn($transactionCurrency);
         $service = $this->serviceWith($resolver, null);
-        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
-            ->willReturn([$this->row('ideal', 'IDKEY', 44.00)]);
+        $ideal = $this->row('ideal', 'IDKEY', 44.00);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$ideal]);
 
         $buildSubject = [
             'payment' => $this->createPaymentDataObject(54.00, ['currency' => ['EUR', 'USD', 1.08374]]),
@@ -339,6 +537,8 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
 
         $this->assertSame(0, $service->refundGroupTransactions($buildSubject));
         $this->assertSentRefunds([['ideal', $expected, 'IDKEY']]);
+        // Recorded in the currency the payment was charged in, like its amount
+        $this->assertSame($expected, $ideal->getRefundedAmount());
     }
 
     public static function otherPaymentCurrencyProvider(): array
@@ -885,8 +1085,8 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     {
         $this->groupTransaction(null);
         $this->postGiftcards(['B1DA75BE2400480B86D1D37817B81DB1|fashioncheque|10.00' => '10.00']);
-        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')
-            ->willReturn([$this->row('ideal', 'IDKEY', 30.00)]);
+        $ideal = $this->row('ideal', 'IDKEY', 30.00);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$ideal]);
         $this->useBuckaroo(
             ['fashioncheque' => [], 'ideal' => ['IDKEY']],
             [
@@ -906,6 +1106,8 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
             [['fashioncheque', 10.00, 'B1DA75BE2400480B86D1D37817B81DB1']],
             $expectedOther
         ));
+        // What Buckaroo refunded earlier is recorded as well, like for giftcards
+        $this->assertSame(30.0, $ideal->getRefundedAmount());
     }
 
     /**
