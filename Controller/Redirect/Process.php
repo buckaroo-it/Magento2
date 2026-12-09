@@ -21,6 +21,8 @@ use Buckaroo\Magento2\Logging\LogSanitizer;
 use Buckaroo\Magento2\Model\BuckarooStatusCode;
 use Buckaroo\Magento2\Model\Config\Source\InvoiceHandlingOptions;
 use Buckaroo\Magento2\Model\ConfigProvider\Account as AccountConfig;
+use Buckaroo\Magento2\Model\ConfigProvider\Method\Ideal;
+use Buckaroo\Magento2\Model\Ideal\FastCheckoutOrderUpdate;
 use Buckaroo\Magento2\Model\LockManagerWrapper;
 use Buckaroo\Magento2\Model\Service\Order\ReservationNumberStore;
 use Buckaroo\Magento2\Model\Method\BuckarooAdapter;
@@ -37,6 +39,7 @@ use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\CsrfAwareActionInterface;
@@ -139,6 +142,11 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
     protected $redirectRequest;
 
     /**
+     * @var FastCheckoutOrderUpdate
+     */
+    private $fastCheckoutOrderUpdate;
+
+    /**
      * @var LockManagerWrapper
      */
     protected $lockManager;
@@ -188,6 +196,7 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
      * @param CartRepositoryInterface $cartRepository
      * @param OrderPaymentRepositoryInterface $paymentRepository
      * @param ReservationNumberStore $reservationNumberStore
+     * @param FastCheckoutOrderUpdate|null $fastCheckoutOrderUpdate
      * @SuppressWarnings(PHPMD.ExcessiveParameterList)
      */
     public function __construct(
@@ -209,9 +218,11 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
         OrderRepositoryInterface $orderRepository,
         CartRepositoryInterface $cartRepository,
         OrderPaymentRepositoryInterface $paymentRepository,
-        ReservationNumberStore $reservationNumberStore
+        ReservationNumberStore $reservationNumberStore,
+        ?FastCheckoutOrderUpdate $fastCheckoutOrderUpdate = null
     ) {
         parent::__construct($context);
+        $this->fastCheckoutOrderUpdate = $fastCheckoutOrderUpdate;
         $this->reservationNumberStore = $reservationNumberStore;
         $this->orderRepository = $orderRepository;
         $this->cartRepository = $cartRepository;
@@ -298,6 +309,8 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
                 $this->quote->load($this->order->getQuoteId());
             }
 
+            $this->applyFastCheckoutDetails($statusCode);
+
             $this->payment = $this->order->getPayment();
             if ($this->payment) {
                 $this->setPaymentOutOfTransit($this->payment);
@@ -329,6 +342,45 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
         }
 
         return $this->processRedirectByStatus($statusCode);
+    }
+
+    /**
+     * Write the iDEAL Fast Checkout details of a successful return to the order, unless the push did so already
+     *
+     * The order is read again first: it was loaded before the order lock, and a push that finished while this
+     * return waited for the lock must not be overwritten. A failure is logged only: the shopper still reaches the
+     * success page and the push applies the details.
+     *
+     * @param int $statusCode
+     *
+     * @return void
+     */
+    private function applyFastCheckoutDetails(int $statusCode): void
+    {
+        $payment = $this->order->getPayment();
+        if ($statusCode !== BuckarooStatusCode::SUCCESS
+            || !$this->order->getId()
+            || $payment === null
+            || $payment->getMethod() !== Ideal::CODE
+        ) {
+            return;
+        }
+
+        try {
+            $this->order = $this->orderRequestService->reloadOrder();
+            $this->fastCheckoutOrderUpdate = $this->fastCheckoutOrderUpdate
+                ?: ObjectManager::getInstance()->get(FastCheckoutOrderUpdate::class);
+            if ($this->fastCheckoutOrderUpdate->apply($this->order, $this->redirectRequest)) {
+                $this->orderRepository->save($this->order);
+            }
+        } catch (\Throwable $e) {
+            $this->logger->addError(sprintf(
+                '[REDIRECT] | [Controller] | [%s:%s] - iDEAL Fast Checkout details not applied | %s',
+                __METHOD__,
+                __LINE__,
+                $e->getMessage()
+            ));
+        }
     }
 
     /**
