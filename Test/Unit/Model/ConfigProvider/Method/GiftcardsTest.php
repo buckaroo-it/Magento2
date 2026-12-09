@@ -112,4 +112,41 @@ class GiftcardsTest extends BaseTest
 
         $this->assertTrue($instance->hasAdvancedExportGiftcards(2));
     }
+
+    public function testGetAllIssuersUsesTheGivenAllowedCardsInsteadOfTheStoreSetting()
+    {
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->expects($this->once())
+            ->method('getValue')
+            ->with($this->getPaymentMethodConfigPath(Giftcards::CODE, 'allowed_giftcards'), ScopeInterface::SCOPE_STORE, 2)
+            ->willReturn('boekenbon');
+
+        $giftcardMock = new \Magento\Framework\DataObject();
+        $giftcardCollectionMock = $this->createMock(\Buckaroo\Magento2\Model\ResourceModel\Giftcard\Collection::class);
+        $giftcardCollectionMock->method('getFirstItem')->willReturn($giftcardMock);
+        $giftcardCollectionFactoryMock = $this->createMock(
+            \Buckaroo\Magento2\Model\ResourceModel\Giftcard\CollectionFactory::class
+        );
+        $giftcardCollectionFactoryMock->method('create')->willReturn($giftcardCollectionMock);
+
+        $giftcardsSourceMock = $this->createMock(\Buckaroo\Magento2\Model\Config\Source\Giftcards::class);
+        $giftcardsSourceMock->method('toOptionArray')->willReturn([
+            ['value' => 'boekenbon', 'label' => 'Boekenbon'],
+            ['value' => 'fashioncheque', 'label' => 'Fashioncheque'],
+        ]);
+
+        $assetRepoMock = $this->createMock(\Magento\Framework\View\Asset\Repository::class);
+        $assetRepoMock->method('getUrl')->willReturnArgument(0);
+
+        $instance = $this->getInstance([
+            'scopeConfig' => $scopeConfigMock,
+            'assetRepo' => $assetRepoMock,
+            'giftcardCollectionFactory' => $giftcardCollectionFactoryMock,
+            'giftcardsSource' => $giftcardsSourceMock
+        ]);
+
+        $this->assertSame(['fashioncheque'], array_keys($instance->getAllIssuers(2, 'fashioncheque')));
+        $this->assertSame(['boekenbon'], array_keys($instance->getAllIssuers(2)));
+    }
 }
+

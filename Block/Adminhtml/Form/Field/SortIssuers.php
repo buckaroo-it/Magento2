@@ -57,6 +57,13 @@ class SortIssuers extends Field
     private $adminConfigScope;
 
     /**
+     * Config path of the allowed cards field next to the sort field
+     *
+     * @var string|null
+     */
+    private $allowedConfigPath = null;
+
+    /**
      * @param Context               $context
      * @param ConfigProviderFactory $configProviderFactory
      * @param array                 $data
@@ -87,6 +94,7 @@ class SortIssuers extends Field
     {
         $this->configuration = [];
         $this->issuers = [];
+        $this->allowedConfigPath = null;
         $this->configuration['name'] = $element->getName();
         // Already read at the scope being edited, including what it inherits
         $this->configuration['value'] = (string)$element->getData('value');
@@ -104,6 +112,7 @@ class SortIssuers extends Field
             $this->configuration['providerType'] = $providerType;
 
             $this->configProvider = $this->configProviderFactory->get($providerType);
+            $this->allowedConfigPath = $this->getSelector($configPath);
         }
 
         return $this->_toHtml();
@@ -121,10 +130,29 @@ class SortIssuers extends Field
         }
 
         if ($this->configProvider && method_exists($this->configProvider, 'getAllIssuers')) {
-            $this->issuers = $this->configProvider->getAllIssuers($this->adminConfigScope->getStoreId());
+            $this->issuers = $this->configProvider->getAllIssuers(
+                $this->adminConfigScope->getStoreId(),
+                $this->getAllowedCodesOfEditedScope()
+            );
         }
 
         return $this->issuers;
+    }
+
+    /**
+     * The cards allowed at the scope being edited (default, website or store view), including what it inherits
+     *
+     * @return string|null Null when the allowed cards field is unknown
+     */
+    private function getAllowedCodesOfEditedScope(): ?string
+    {
+        if ($this->allowedConfigPath === null) {
+            return null;
+        }
+
+        [$scopeType, $scopeId] = $this->adminConfigScope->getScope();
+
+        return (string)$this->_scopeConfig->getValue($this->allowedConfigPath, $scopeType, $scopeId);
     }
 
     /**
@@ -166,7 +194,7 @@ class SortIssuers extends Field
     }
 
     /**
-     * Build the allowed-issuers selector from the sorted-issuers element name.
+     * Build the allowed-issuers element name or config path from the sorted-issuers one.
      *
      * @param string $elementName
      *

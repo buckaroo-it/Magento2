@@ -229,14 +229,15 @@ class Giftcards extends AbstractConfigProvider
      *
      * @throws NoSuchEntityException
      *
-     * @param null|int|string $store Store whose allowed cards apply; defaults to the current store
+     * @param null|int|string $store        Store whose allowed cards apply; defaults to the current store
+     * @param string|null     $allowedCodes Comma-separated allowed cards to use instead of the store's
      *
      * @return array
      */
-    public function getAllIssuers($store = null): array
+    public function getAllIssuers($store = null, ?string $allowedCodes = null): array
     {
         // Get only allowed giftcards
-        $allowedCards = $this->getAllowedGiftcards($store);
+        $allowedCards = $allowedCodes ?? $this->getAllowedGiftcards($store);
         if (empty($allowedCards)) {
             return [];
         }
