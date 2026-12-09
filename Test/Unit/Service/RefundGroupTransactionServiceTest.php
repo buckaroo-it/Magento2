@@ -47,6 +47,7 @@ use PHPUnit\Framework\MockObject\MockObject;
  * never recorded `refunded_amount`, and a later partial refund offered the same giftcard again.
  *
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ * @SuppressWarnings(PHPMD.ExcessivePublicCount)
  */
 class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
 {
