@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<!--
+ * NOTICE OF LICENSE
+ *
+ * This source file is subject to the MIT License
+ * It is available through the world-wide-web at this URL:
+ * https://tldrlegal.com/license/mit-license
+ * If you are unable to obtain it through the world-wide-web, please send an email
+ * to support@buckaroo.nl so we can send you a copy immediately.
+ *
+ * DISCLAIMER
+ *
+ * Do not edit or add to this file if you wish to upgrade this module to newer
+ * versions in the future. If you wish to customize this module for your
+ * needs please contact support@buckaroo.nl for more information.
+ *
+ * @copyright Copyright (c) Buckaroo B.V.
+ * @license   https://tldrlegal.com/license/mit-license
+-->
+<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
+    <body>
+        <!--
+            The "data" area reload (after selecting a customer, changing the currency or the customer group)
+            renders the payment form too.
+        -->
+        <referenceBlock name="order.create.billing.method.form">
+            <arguments>
+                <argument name="ppe_customer_details" xsi:type="object">Buckaroo\Magento2\ViewModel\PpeCustomerDetails</argument>
+            </arguments>
+            <action method="setMethodFormTemplate">
+                <argument name="method" xsi:type="string">buckaroo_magento2_payperemail</argument>
+                <argument name="template" xsi:type="string">Buckaroo_Magento2::sales/order/create/billingmethod/payperemail.phtml</argument>
+            </action>
+        </referenceBlock>
+    </body>
+</page>

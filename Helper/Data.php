@@ -347,6 +347,9 @@ class Data extends AbstractHelper
     /**
      * try to fetch customer details for PPE method in admin area
      *
+     * @deprecated The admin PayPerEmail form reads its values from the order quote instead.
+     * @see \Buckaroo\Magento2\ViewModel\PpeCustomerDetails::getCustomerDetails()
+     *
      * @return array
      */
     //phpcs:ignore:Generic.Metrics.NestingLevel

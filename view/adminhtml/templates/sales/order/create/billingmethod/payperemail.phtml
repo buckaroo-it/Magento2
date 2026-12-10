@@ -20,11 +20,32 @@
 // @codingStandardsIgnoreFile
 ?>
 
-<?php $code = $block->escapeHtml($block->getMethodCode()); ?>
+<?php
+$code = $block->escapeHtml($block->getMethodCode());
+
+/**
+ * The fields are prefilled server-side from the admin order quote. The details view model is passed as
+ * "ppe_customer_details" to the payment form container, which is this method form's parent block.
+ * No inline script here: Magento 2.4.7+ blocks inline scripts on the admin order-create page (CSP).
+ */
+$parentBlock = $block->getParentBlock();
+$detailsViewModel = $parentBlock ? $parentBlock->getData('ppe_customer_details') : null;
+$customerDetails = $detailsViewModel instanceof \Buckaroo\Magento2\ViewModel\PpeCustomerDetails
+    ? $detailsViewModel->getCustomerDetails()
+    : [];
+$selectedGender = $customerDetails['gender'] ?? '';
+$genderOptions = [
+    '1' => __('Mr.'),
+    '2' => __('Mrs.'),
+    '0' => __('They/them'),
+    '9' => __('Not applicable'),
+];
+?>
 
 <fieldset class="admin__fieldset payment-method"
           id="payment_form_<?= $code; ?>"
-          style="display:none">
+          style="display:none"
+          data-mage-init='{"Buckaroo_Magento2/js/order/create/payperemail": {}}'>
 
     <div class="admin__field _required">
         <label class="label admin__field-label" for="buckaroo_magento2_payperemail_genderSelect">
@@ -34,15 +55,13 @@
 
             <select id="buckaroo_magento2_payperemail_genderSelect" name="payment[customer_gender]"
                     class="required-entry select admin__control-select">
-                    <option value="1"><?= $block->escapeHtml(__('Mr.')); ?></option>
-                    <option value="2"><?= $block->escapeHtml(__('Mrs.')); ?></option>
-                    <option value="0"><?= $block->escapeHtml(__('They/them')); ?></option>
-                    <option value="9"><?= $block->escapeHtml(__('Not applicable')); ?></option>
+                <?php foreach ($genderOptions as $value => $label): ?>
+                    <option value="<?= $block->escapeHtmlAttr((string)$value) ?>"<?= (string)$value === $selectedGender ? ' selected="selected"' : '' ?>><?= $block->escapeHtml($label); ?></option>
+                <?php endforeach; ?>
             </select>
         </div>
     </div>
 
-    <?php $customerDetails = $block->getMethod()->helper->getPPeCustomerDetails(); ?>
     <div class="admin__field _required">
         <label class="label admin__field-label" for="buckaroo_magento2_payperemail_BillingFirstName">
             <span><?= $block->escapeHtml(__('Billing First Name:')); ?></span>
@@ -51,7 +70,7 @@
             <input id="buckaroo_magento2_payperemail_BillingFirstName"
                    class="input-text field"
                    type="text"
-                   value="<?= $customerDetails ? $block->escapeHtml($customerDetails['firstName']) : ''; ?>"
+                   value="<?= $block->escapeHtmlAttr($customerDetails['firstName'] ?? '') ?>"
                    data-bind="valueUpdate: 'keyup', attr: { 'data-validate': JSON.stringify({ 'required': true }) }"
                    name="payment[customer_billingFirstName]"
             >
@@ -66,7 +85,7 @@
             <input id="buckaroo_magento2_payperemail_BillingMiddleName"
                    class="input-text field"
                    type="text"
-                   value="<?= $customerDetails ? $block->escapeHtml($customerDetails['middleName']) : ''; ?>"
+                   value="<?= $block->escapeHtmlAttr($customerDetails['middleName'] ?? '') ?>"
                    name="payment[customer_billingMiddleName]"
             >
         </div>
@@ -80,7 +99,7 @@
             <input id="buckaroo_magento2_payperemail_BillingLastName"
                    class="input-text field"
                    type="text"
-                   value="<?= $customerDetails ? $block->escapeHtml($customerDetails['lastName']) : ''; ?>"
+                   value="<?= $block->escapeHtmlAttr($customerDetails['lastName'] ?? '') ?>"
                    data-bind="valueUpdate: 'keyup', attr: { 'data-validate': JSON.stringify({ 'required': true }) }"
                    name="payment[customer_billingLastName]"
             >
@@ -95,7 +114,7 @@
             <input id="buckaroo_magento2_payperemail_Email"
                    class="input-text field"
                    type="text"
-                   value="<?= $customerDetails ? $block->escapeHtml($customerDetails['email']) : ''; ?>"
+                   value="<?= $block->escapeHtmlAttr($customerDetails['email'] ?? '') ?>"
                    data-bind="
                        valueUpdate: 'keyup',
                        attr: { 'data-validate': JSON.stringify({ 'required': true, 'validate-email': true }) }
@@ -106,37 +125,3 @@
     </div>
 
 </fieldset>
-<script>
-    [
-        ['email', 'buckaroo_magento2_payperemail_Email'],
-        ['order-billing_address_firstname', 'buckaroo_magento2_payperemail_BillingFirstName'],
-        ['order-billing_address_lastname', 'buckaroo_magento2_payperemail_BillingLastName'],
-        ['order-billing_address_middlename', 'buckaroo_magento2_payperemail_BillingFirstName'],    
-    ].forEach(function (item) {
-        if (
-            document.getElementById(item[1]) && (document.getElementById(item[1]).value.length == 0) &&
-            document.getElementById(item[0]) && (document.getElementById(item[0]).value.length > 0)
-        ) {
-            document.getElementById(item[1]).value = document.getElementById(item[0]).value;
-        }
-    });
-
-    [
-        ['order-billing_address_prefix', 'buckaroo_magento2_payperemail_genderSelect']
-    ].forEach(function (item) {
-        if (
-            document.getElementById(item[1]) &&
-            document.getElementById(item[0]) && (document.getElementById(item[0]).value.length > 0)
-        ) {
-            document.getElementById(item[1]).value = 1;
-            if(['mrs.','mrs','ms.','ms','mevr.','mevr','mw.','mw'].includes(document.getElementById(item[0]).value.toLowerCase())){
-              document.getElementById(item[1]).value = 2;
-            }
-        }
-    });
-
-  document.getElementById("email").addEventListener("change", function(){
-    document.getElementById("buckaroo_magento2_payperemail_Email").value = document.getElementById("email").value;
-  });
-
-</script>
