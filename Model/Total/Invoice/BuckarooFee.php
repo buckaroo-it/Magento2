@@ -38,16 +38,10 @@ class BuckarooFee extends \Magento\Sales\Model\Order\Invoice\Total\AbstractTotal
          * @noinspection PhpUndefinedMethodInspection
          */
         if ($order->getBaseBuckarooFee() && $baseBuckarooFeeLeft > 0) {
-            if ($baseBuckarooFeeLeft < $invoice->getBaseGrandTotal()) {
-                $invoice->setGrandTotal($invoice->getGrandTotal() + $buckarooFeeLeft);
-                $invoice->setBaseGrandTotal($invoice->getBaseGrandTotal() + $baseBuckarooFeeLeft);
-            } else {
-                $buckarooFeeLeft = $invoice->getGrandTotal();
-                $baseBuckarooFeeLeft = $invoice->getBaseGrandTotal();
-
-                $invoice->setGrandTotal(0);
-                $invoice->setBaseGrandTotal(0);
-            }
+            // The fee is paid on top of the rest of the order, so it is always added in full,
+            // also when it is equal to or higher than the products, shipping and tax
+            $invoice->setGrandTotal($invoice->getGrandTotal() + $buckarooFeeLeft);
+            $invoice->setBaseGrandTotal($invoice->getBaseGrandTotal() + $baseBuckarooFeeLeft);
 
             /**
              * @noinspection PhpUndefinedMethodInspection
