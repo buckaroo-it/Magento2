@@ -21,7 +21,6 @@
     <action name="rest/*/V1/buckaroo/payment-information">
         <section name="cart"/>
         <section name="last-ordered-items"/>
-        <section name="instant-purchase"/>
         <section name="captcha"/>
     </action>
 </config>

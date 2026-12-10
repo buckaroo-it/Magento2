@@ -15,6 +15,12 @@ var config = {
             'Buckaroo_Magento2/js/action/place-order': {
                 'Buckaroo_Magento2/js/action/amasty-place-order-mixin': true
             },
+            'Magento_Customer/js/customer-data': {
+                'Buckaroo_Magento2/js/customer-data-mixin': true
+            },
+            'Magento_Customer/js/section-config': {
+                'Buckaroo_Magento2/js/section-config-mixin': true
+            },
         },
     },
 
