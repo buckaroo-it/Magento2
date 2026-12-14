@@ -27,23 +27,105 @@ class CreditManagmentProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
 {
     protected $instanceClass = CreditManagmentProcessor::class;
 
+    private const PAID = 'Payment Push Status: Credit Management invoice with a total amount of €10.00 has been paid';
+
     /**
      * A paid Credit Management invoice that does not settle the order is held for review; one that does
-     * keeps the order state the invoice left it in.
+     * keeps the order state the invoice left it in. Either way the invoice is created for the original
+     * transaction and the amount of the Credit Management invoice.
      *
      * @param bool   $fraudDetected
      * @param string $expectedState
+     * @param string $expectedStatus
+     * @param string $expectedMessage
      */
     #[DataProvider('paidInvoiceProvider')]
     public function testAPaidInvoiceThatDoesNotSettleTheOrderIsHeldForReview(
         bool $fraudDetected,
-        string $expectedState
+        string $expectedState,
+        string $expectedStatus,
+        string $expectedMessage
     ): void {
+        $pushRequest = $this->createPushRequest('true');
+        $orderRequestService = $this->getFakeMock(OrderRequestService::class)->getMock();
+        $orderRequestService->expects($this->once())
+            ->method('updateOrderStatus')
+            ->with($expectedState, $expectedStatus, $expectedMessage);
+
+        $instance = $this->createInstance($fraudDetected, $pushRequest, $orderRequestService);
+        $instance->expects($this->once())->method('saveInvoice')->willReturn(true);
+
+        $this->assertTrue($this->invoke('updateCm3InvoiceStatus', $instance));
+        $this->assertSame('ORIGINAL_KEY', $pushRequest->getTransactions());
+        $this->assertSame('10.00', $pushRequest->getAmount());
+    }
+
+    public static function paidInvoiceProvider(): array
+    {
+        return [
+            'does not settle the order' => [
+                true,
+                Order::STATE_PAYMENT_REVIEW,
+                Order::STATUS_FRAUD,
+                self::PAID . '<br/>The received amount of €10.00 does not settle the order. The order is held for review.',
+            ],
+            'settles the order' => [false, Order::STATE_PROCESSING, 'processing', self::PAID],
+        ];
+    }
+
+    public function testAnInvoiceThatIsNotPaidYetOnlyRecordsItsStatus(): void
+    {
+        $orderRequestService = $this->getFakeMock(OrderRequestService::class)->getMock();
+        $orderRequestService->expects($this->once())
+            ->method('updateOrderStatus')
+            ->with(Order::STATE_PROCESSING, 'processing', 'Payment Push Status: Waiting on consumer action');
+
+        $instance = $this->createInstance(false, $this->createPushRequest('false'), $orderRequestService);
+        $instance->expects($this->never())->method('saveInvoice');
+
+        $this->assertTrue($this->invoke('updateCm3InvoiceStatus', $instance));
+    }
+
+    public function testAFailedInvoiceStopsTheUpdate(): void
+    {
+        $orderRequestService = $this->getFakeMock(OrderRequestService::class)->getMock();
+        $orderRequestService->expects($this->never())->method('updateOrderStatus');
+
+        $instance = $this->createInstance(true, $this->createPushRequest('true'), $orderRequestService);
+        $instance->method('saveInvoice')->willReturn(false);
+
+        $this->assertFalse($this->invoke('updateCm3InvoiceStatus', $instance));
+    }
+
+    /**
+     * @param string $isPaid
+     *
+     * @return HttppostPushRequest
+     */
+    private function createPushRequest(string $isPaid): HttppostPushRequest
+    {
+        return new HttppostPushRequest(
+            ['brq_ispaid' => $isPaid, 'brq_amountdebit' => '10.00'],
+            $this->getFakeMock(ValidatorPush::class)->getMock()
+        );
+    }
+
+    /**
+     * @param bool                $fraudDetected
+     * @param HttppostPushRequest $pushRequest
+     * @param OrderRequestService $orderRequestService
+     *
+     * @return CreditManagmentProcessor|\PHPUnit\Framework\MockObject\MockObject
+     */
+    private function createInstance(bool $fraudDetected, HttppostPushRequest $pushRequest, $orderRequestService)
+    {
         $payment = $this->getFakeMock(Payment::class)
             ->onlyMethods(['getIsFraudDetected', 'getAdditionalInformation'])
             ->getMock();
         $payment->method('getIsFraudDetected')->willReturn($fraudDetected);
-        $payment->method('getAdditionalInformation')->willReturn('ORIGINAL_KEY');
+        $payment->method('getAdditionalInformation')->willReturnMap([
+            ['buckaroo_original_transaction_key', 'ORIGINAL_KEY'],
+        ]);
 
         $order = $this->getFakeMock(Order::class)
             ->onlyMethods(['canInvoice', 'hasInvoices', 'getPayment', 'getState', 'getStatus', 'getIncrementId'])
@@ -55,20 +137,9 @@ class CreditManagmentProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
         $order->method('getStatus')->willReturn('processing');
         $order->method('getIncrementId')->willReturn('300000001');
 
-        $pushRequest = new HttppostPushRequest(
-            ['brq_ispaid' => 'true', 'brq_amountdebit' => '10.00'],
-            $this->getFakeMock(ValidatorPush::class)->getMock()
-        );
-
-        $orderRequestService = $this->getFakeMock(OrderRequestService::class)->getMock();
-        $orderRequestService->expects($this->once())
-            ->method('updateOrderStatus')
-            ->with($expectedState, $this->anything(), $this->anything());
-
         $instance = $this->getFakeMock($this->instanceClass)
             ->onlyMethods(['saveInvoice', 'formatCommentAmount'])
             ->getMock();
-        $instance->method('saveInvoice')->willReturn(true);
         $instance->method('formatCommentAmount')->willReturn('€10.00');
 
         $this->setProperty('logger', $this->getFakeMock(BuckarooLoggerInterface::class)->getMock(), $instance);
@@ -77,14 +148,6 @@ class CreditManagmentProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->setProperty('pushRequest', $pushRequest, $instance);
         $this->setProperty('orderRequestService', $orderRequestService, $instance);
 
-        $this->assertTrue($this->invoke('updateCm3InvoiceStatus', $instance));
-    }
-
-    public static function paidInvoiceProvider(): array
-    {
-        return [
-            'does not settle the order' => [true, Order::STATE_PAYMENT_REVIEW],
-            'settles the order'         => [false, Order::STATE_PROCESSING],
-        ];
+        return $instance;
     }
 }

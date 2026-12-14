@@ -291,6 +291,51 @@ class DefaultProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
     }
 
     /**
+     * Only a push without a positive amount is reported as settling nothing; a positive amount is used.
+     *
+     * @param mixed $pushedAmount
+     * @param bool  $expectNotice
+     */
+    #[DataProvider('noPositiveAmountNoticeProvider')]
+    public function testAPushWithoutAPositiveAmountIsLogged($pushedAmount, bool $expectNotice): void
+    {
+        $this->loggerMock->expects($expectNotice ? $this->once() : $this->never())
+            ->method('addDebug')
+            ->with($this->stringContains('Push carries no positive amount'));
+
+        $instance = $this->getInstance();
+
+        $pushRequestMock = $this->getFakeMock(\Buckaroo\Magento2\Test\Unit\Stubs\PushRequestInterfaceStub::class)
+            ->getMock();
+        $pushRequestMock->method('getAmount')->willReturn($pushedAmount);
+        $pushRequestMock->method('getCurrency')->willReturn('EUR');
+
+        $paymentMock = $this->getFakeMock('Magento\Sales\Model\Order\Payment')->getMock();
+        $paymentMock->method('isSameCurrency')->willReturn(true);
+
+        $orderMock = $this->getFakeMock('Magento\Sales\Model\Order')->getMock();
+        $orderMock->method('getBaseCurrencyCode')->willReturn('EUR');
+
+        $this->setProperty('order', $orderMock, $instance);
+        $this->setProperty('payment', $paymentMock, $instance);
+        $this->setProperty('pushRequest', $pushRequestMock, $instance);
+
+        $this->assertEquals(
+            $expectNotice ? 0.0 : (float)$pushedAmount,
+            $this->invokeArgs('resolveCaptureNotificationAmount', [], $instance)
+        );
+    }
+
+    public static function noPositiveAmountNoticeProvider(): array
+    {
+        return [
+            'zero'             => ['0', true],
+            'zero with cents'  => ['0.00', true],
+            'smallest amount'  => ['0.01', false],
+        ];
+    }
+
+    /**
      * With the invoice created on shipment no capture is registered, so the amount is checked before the
      * order moves on. An authorization is only captured on shipment and is not checked here.
      *

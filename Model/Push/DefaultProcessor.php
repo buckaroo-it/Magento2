@@ -2114,7 +2114,7 @@ class DefaultProcessor implements PushProcessorInterface
         $capturedAmount = $this->pushRequest->getAmount();
 
         // A push without a positive amount does not settle anything
-        if (!is_numeric($capturedAmount) || (float)$capturedAmount <= 0) {
+        if (!is_numeric($capturedAmount) || $capturedAmount <= 0) {
             $this->logger->addDebug(sprintf(
                 '[%s:%s] - Push carries no positive amount | order: %s | amount: %s',
                 __METHOD__,
@@ -2126,7 +2126,7 @@ class DefaultProcessor implements PushProcessorInterface
             return 0.0;
         }
 
-        if ((bool)$this->payment->isSameCurrency()) {
+        if ($this->payment->isSameCurrency()) {
             return $this->toBaseCurrencyAmount((float)$capturedAmount);
         }
 
