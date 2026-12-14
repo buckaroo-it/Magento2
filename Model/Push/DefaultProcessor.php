@@ -1940,7 +1940,7 @@ class DefaultProcessor implements PushProcessorInterface
      *
      * @return bool
      */
-    private function keepOrderInPaymentReview(string $description): bool
+    protected function keepOrderInPaymentReview(string $description): bool
     {
         $this->logger->addDebug(sprintf(
             '[%s:%s] - FRAUD_DETECTED - keeping order in payment review | order: %s',
@@ -2111,18 +2111,67 @@ class DefaultProcessor implements PushProcessorInterface
      */
     protected function resolveCaptureNotificationAmount(): float
     {
-        $isSameCurrency = (bool)$this->payment->isSameCurrency();
         $capturedAmount = $this->pushRequest->getAmount();
 
-        if ($isSameCurrency && !empty($capturedAmount)) {
+        // A push without a positive amount does not settle anything
+        if (!is_numeric($capturedAmount) || $capturedAmount <= 0) {
+            $this->logger->addDebug(sprintf(
+                '[%s:%s] - Push carries no positive amount | order: %s | amount: %s',
+                __METHOD__,
+                __LINE__,
+                $this->order->getIncrementId(),
+                LogSanitizer::export($capturedAmount)
+            ));
+
+            return 0.0;
+        }
+
+        if ($this->payment->isSameCurrency()) {
             return $this->toBaseCurrencyAmount((float)$capturedAmount);
         }
 
-        if ($isSameCurrency && $this->payment->isCaptureFinal($this->order->getGrandTotal())) {
-            return (float)$this->order->getGrandTotal();
+        return (float)$this->order->getBaseTotalDue();
+    }
+
+    /**
+     * Flag the payment for review when a collected payment does not settle the order
+     *
+     * With the invoice created on shipment no capture is registered yet, so the amount check Magento does on
+     * registerCaptureNotification() does not run. The same check is applied here.
+     *
+     * @return void
+     */
+    protected function flagPaymentThatDoesNotSettleTheOrder(): void
+    {
+        if (!$this->checksSettlementOnShipment()) {
+            return;
         }
 
-        return (float)$this->order->getBaseTotalDue();
+        $amount = $this->resolveCaptureNotificationAmount();
+        if ($this->payment->isCaptureFinal($amount)) {
+            return;
+        }
+
+        $this->logger->addDebug(sprintf(
+            '[%s:%s] - Payment does not settle the order, invoice on shipment | order: %s | amount: %s',
+            __METHOD__,
+            __LINE__,
+            $this->order->getIncrementId(),
+            $amount
+        ));
+        $this->payment->setIsFraudDetected(true);
+    }
+
+    /**
+     * Whether a payment is checked against the order total when the invoice is created on shipment
+     *
+     * An authorization is not: it is captured, for the invoiced amount, when the order is shipped.
+     *
+     * @return bool
+     */
+    protected function checksSettlementOnShipment(): bool
+    {
+        return $this->payment->getMethodInstance()->getConfigData('payment_action') !== 'authorize';
     }
 
     /**
@@ -2198,6 +2247,7 @@ class DefaultProcessor implements PushProcessorInterface
                 InvoiceHandlingOptions::INVOICE_HANDLING,
                 InvoiceHandlingOptions::SHIPMENT
             );
+            $this->flagPaymentThatDoesNotSettleTheOrder();
             $this->paymentRepository->save($this->payment);
             return true;
         }

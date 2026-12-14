@@ -237,14 +237,14 @@ class DefaultProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
      * order total for a smaller capture overstates total_paid and produces an order comment that
      * contradicts the amount sent.
      *
-     * @param float|null $pushedAmount
-     * @param bool       $isSameCurrency
-     * @param bool       $isCaptureFinal
-     * @param float      $expected
+     * @param mixed $pushedAmount
+     * @param bool  $isSameCurrency
+     * @param bool  $isCaptureFinal
+     * @param float $expected
      */
     #[DataProvider('captureNotificationAmountProvider')]
     public function testCaptureNotificationUsesTheAmountTheGatewayCaptured(
-        ?float $pushedAmount,
+        $pushedAmount,
         bool $isSameCurrency,
         bool $isCaptureFinal,
         float $expected
@@ -276,11 +276,190 @@ class DefaultProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
             // A partial capture must be recorded as such, not as the full order total.
             'partial capture is recorded for what was captured' => [150.00, true, false, 150.00],
             'full capture is recorded for what was captured'    => [209.09, true, true, 209.09],
-            // Without an amount on the push the previous behaviour stands.
-            'no pushed amount falls back to the order total'    => [null, true, true, 209.09],
-            'non final capture falls back to base total due'    => [null, true, false, 190.00],
+            'amount as sent in an HTTP post push'               => ['150.00', true, false, 150.00],
+            // A push without a positive amount does not settle anything, whatever the order total.
+            'no pushed amount settles nothing'                  => [null, true, true, 0.0],
+            'empty pushed amount settles nothing'               => ['', true, true, 0.0],
+            'zero pushed amount settles nothing'                => ['0', true, true, 0.0],
+            'zero float pushed amount settles nothing'          => [0.0, true, false, 0.0],
+            'negative pushed amount settles nothing'            => ['-10.00', true, true, 0.0],
+            'non numeric pushed amount settles nothing'         => ['abc', true, true, 0.0],
+            'no pushed amount, differing currency'              => [null, false, true, 0.0],
             // A differing payment currency keeps using base_total_due to avoid a fraud flag.
             'differing currency falls back to base total due'   => [150.00, false, true, 190.00],
+        ];
+    }
+
+    /**
+     * Only a push without a positive amount is reported as settling nothing; a positive amount is used.
+     *
+     * @param mixed $pushedAmount
+     * @param bool  $expectNotice
+     */
+    #[DataProvider('noPositiveAmountNoticeProvider')]
+    public function testAPushWithoutAPositiveAmountIsLogged($pushedAmount, bool $expectNotice): void
+    {
+        $this->loggerMock->expects($expectNotice ? $this->once() : $this->never())
+            ->method('addDebug')
+            ->with($this->stringContains('Push carries no positive amount'));
+
+        $instance = $this->getInstance();
+
+        $pushRequestMock = $this->getFakeMock(\Buckaroo\Magento2\Test\Unit\Stubs\PushRequestInterfaceStub::class)
+            ->getMock();
+        $pushRequestMock->method('getAmount')->willReturn($pushedAmount);
+        $pushRequestMock->method('getCurrency')->willReturn('EUR');
+
+        $paymentMock = $this->getFakeMock('Magento\Sales\Model\Order\Payment')->getMock();
+        $paymentMock->method('isSameCurrency')->willReturn(true);
+
+        $orderMock = $this->getFakeMock('Magento\Sales\Model\Order')->getMock();
+        $orderMock->method('getBaseCurrencyCode')->willReturn('EUR');
+
+        $this->setProperty('order', $orderMock, $instance);
+        $this->setProperty('payment', $paymentMock, $instance);
+        $this->setProperty('pushRequest', $pushRequestMock, $instance);
+
+        $this->assertEquals(
+            $expectNotice ? 0.0 : (float)$pushedAmount,
+            $this->invokeArgs('resolveCaptureNotificationAmount', [], $instance)
+        );
+    }
+
+    public static function noPositiveAmountNoticeProvider(): array
+    {
+        return [
+            'zero'             => ['0', true],
+            'zero with cents'  => ['0.00', true],
+            'smallest amount'  => ['0.01', false],
+        ];
+    }
+
+    /**
+     * With the invoice created on shipment no capture is registered, so the amount is checked before the
+     * order moves on. An authorization is only captured on shipment and is not checked here.
+     *
+     * @param string $paymentAction
+     * @param mixed  $pushedAmount
+     * @param bool   $expectFlag
+     */
+    #[DataProvider('shipmentSettlementProvider')]
+    public function testAPaymentThatDoesNotSettleTheOrderIsFlaggedWithInvoiceOnShipment(
+        string $paymentAction,
+        $pushedAmount,
+        bool $expectFlag
+    ): void {
+        $this->helperMock->method('areEqualAmounts')
+            ->willReturnCallback(fn ($first, $second) => abs((float)$first - (float)$second) < 0.00001);
+
+        $instance = $this->getInstance();
+
+        $pushRequestMock = $this->getFakeMock(\Buckaroo\Magento2\Test\Unit\Stubs\PushRequestInterfaceStub::class)
+            ->getMock();
+        $pushRequestMock->method('getAmount')->willReturn($pushedAmount);
+        $pushRequestMock->method('getCurrency')->willReturn('EUR');
+
+        $methodInstance = $this->createMock(\Magento\Payment\Model\MethodInterface::class);
+        $methodInstance->method('getConfigData')->with('payment_action')->willReturn($paymentAction);
+
+        $orderMock = $this->getFakeMock('Magento\Sales\Model\Order')->getMock();
+        $orderMock->method('getBaseCurrencyCode')->willReturn('EUR');
+        $orderMock->method('getOrderCurrencyCode')->willReturn('EUR');
+        $orderMock->method('getBaseTotalDue')->willReturn(40.05);
+
+        $paymentMock = $this->getFakeMock('Magento\Sales\Model\Order\Payment')
+            ->onlyMethods(['getMethodInstance', 'isSameCurrency', 'isCaptureFinal', 'setIsFraudDetected'])
+            ->getMock();
+        $paymentMock->method('getMethodInstance')->willReturn($methodInstance);
+        $paymentMock->method('isSameCurrency')->willReturn(true);
+        $paymentMock->method('isCaptureFinal')
+            ->willReturnCallback(fn ($amount) => abs((float)$amount - 40.05) < 0.00001);
+        $paymentMock->expects($expectFlag ? $this->once() : $this->never())
+            ->method('setIsFraudDetected')
+            ->with(true);
+
+        $this->setProperty('order', $orderMock, $instance);
+        $this->setProperty('payment', $paymentMock, $instance);
+        $this->setProperty('pushRequest', $pushRequestMock, $instance);
+
+        $this->invoke('flagPaymentThatDoesNotSettleTheOrder', $instance);
+    }
+
+    /**
+     * The settlement check runs on the shipment branch of saveInvoice(), before the payment is saved, and no
+     * capture is registered there.
+     *
+     * @param float $amount
+     * @param bool  $expectFlag
+     */
+    #[DataProvider('saveInvoiceOnShipmentProvider')]
+    public function testSaveInvoiceOnShipmentFlagsAPaymentThatDoesNotSettleTheOrder(float $amount, bool $expectFlag): void
+    {
+        $calls = [];
+
+        $methodInstance = $this->createMock(\Magento\Payment\Model\MethodInterface::class);
+        $methodInstance->method('getConfigData')->willReturnMap([['payment_action', null, 'order']]);
+
+        $paymentMock = $this->getFakeMock('Magento\Sales\Model\Order\Payment')
+            ->onlyMethods([
+                'getMethodInstance', 'isCaptureFinal', 'setIsFraudDetected',
+                'registerCaptureNotification', 'setAdditionalInformation',
+            ])
+            ->getMock();
+        $paymentMock->method('getMethodInstance')->willReturn($methodInstance);
+        $paymentMock->method('isCaptureFinal')->willReturnCallback(fn ($value) => abs($value - 40.05) < 0.00001);
+        $paymentMock->expects($expectFlag ? $this->once() : $this->never())
+            ->method('setIsFraudDetected')
+            ->with(true)
+            ->willReturnCallback(function () use (&$calls, &$paymentMock) {
+                $calls[] = 'flag';
+                return $paymentMock;
+            });
+        $paymentMock->expects($this->never())->method('registerCaptureNotification');
+
+        $paymentRepository = $this->getFakeMock('Magento\Sales\Api\OrderPaymentRepositoryInterface')->getMock();
+        $paymentRepository->method('save')->willReturnCallback(function ($payment) use (&$calls) {
+            $calls[] = 'save';
+            return $payment;
+        });
+
+        $orderMock = $this->getFakeMock(Order::class)->getMock();
+        $orderMock->method('canInvoice')->willReturn(true);
+        $orderMock->method('hasInvoices')->willReturn(false);
+
+        $instance = $this->getFakeMock($this->instanceClass)
+            ->onlyMethods(['addTransactionData', 'detectInvoiceHandlingMode', 'resolveCaptureNotificationAmount'])
+            ->getMock();
+        $instance->method('addTransactionData')->willReturn($paymentMock);
+        $instance->method('detectInvoiceHandlingMode')->willReturn(InvoiceHandlingOptions::SHIPMENT);
+        $instance->method('resolveCaptureNotificationAmount')->willReturn($amount);
+
+        $this->setProperty('logger', $this->loggerMock, $instance);
+        $this->setProperty('order', $orderMock, $instance);
+        $this->setProperty('payment', $paymentMock, $instance);
+        $this->setProperty('paymentRepository', $paymentRepository, $instance);
+
+        $this->assertTrue($this->invoke('saveInvoice', $instance));
+        $this->assertSame($expectFlag ? ['flag', 'save'] : ['save'], $calls);
+    }
+
+    public static function saveInvoiceOnShipmentProvider(): array
+    {
+        return [
+            'settling payment' => [40.05, false],
+            'partial payment'  => [10.00, true],
+        ];
+    }
+
+    public static function shipmentSettlementProvider(): array
+    {
+        return [
+            'full payment'                  => ['order', '40.05', false],
+            'partial payment'               => ['order', '10.00', true],
+            'zero amount'                   => ['order', '0', true],
+            'no amount'                     => ['order', null, true],
+            'authorization without amount'  => ['authorize', null, false],
+            'partial authorization'         => ['authorize', '10.00', false],
         ];
     }
 
