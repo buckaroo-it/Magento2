@@ -282,16 +282,67 @@ class OutcomeResolverTest extends TestCase
         ));
     }
 
-    public function testAtMostTenCandidatesAreChecked(): void
+    public function testAtMostTenCandidatesAreCheckedAndTheOldestIsLeftOut(): void
     {
         $keys = array_map(fn($i) => 'K' . $i, range(1, 11));
         $this->givenInvoice($keys);
+        $checked = [];
         $this->adapter->expects($this->exactly(30))->method('getTransactionStatus')
-            ->willReturnCallback(fn(...$args) => $this->transaction($args[2], '2026-11-23T14:10:08', [
-                'AmountDebit' => $args[2] === 'K11' ? 40.05 : 1,
-            ]));
+            ->willReturnCallback(function (...$args) use (&$checked) {
+                $checked[] = $args[2];
+                return $this->transaction($args[2], '2026-11-23T14:10:08', [
+                    'AmountDebit' => $args[2] === 'K1' ? 40.05 : 1,
+                ]);
+            });
 
         $this->assertNull($this->resolver()->resolve('pay', 'applepay', $this->payData(), $this->started()));
+        $this->assertSame(array_map(fn($i) => 'K' . $i, range(11, 2)), array_slice($checked, 0, 10));
+    }
+
+    /**
+     * Buckaroo lists an invoice's transactions oldest first: the new one is last and must still be checked.
+     */
+    public function testFindsTheNewPaymentWhenTheInvoiceHasMoreThanTenTransactions(): void
+    {
+        $keys = array_map(fn($i) => 'OLD' . $i, range(1, 12));
+        $keys[] = 'NEW';
+        $this->givenInvoice($keys);
+        $byKey = ['NEW' => $this->transaction('NEW', '2026-11-23T14:10:08', ['AmountDebit' => 40.05])];
+        foreach (array_slice($keys, 0, 12) as $key) {
+            $byKey[$key] = $this->transaction($key, '2026-11-20T10:00:00', ['AmountDebit' => 40.05]);
+        }
+        $this->givenStatuses($byKey);
+
+        $response = $this->resolver()->resolve('pay', 'applepay', $this->payData(), $this->started());
+
+        $this->assertSame('NEW', $response->getTransactionKey());
+    }
+
+    public function testFindsTheNewRefundWhenTheOriginalHasMoreThanTenRelatedTransactions(): void
+    {
+        $related = [];
+        $byKey = [];
+        foreach (range(1, 11) as $i) {
+            $related[] = ['RelationType' => 'refund', 'RelatedTransactionKey' => 'OLD' . $i];
+            $byKey['OLD' . $i] = $this->transaction('OLD' . $i, '2026-11-23T13:30:00', $this->refundOf('ORIG', 10));
+        }
+        $related[] = ['RelationType' => 'refund', 'RelatedTransactionKey' => 'NEW'];
+        $byKey['NEW'] = $this->transaction('NEW', '2026-11-23T14:10:03', $this->refundOf('ORIG', 10));
+        $byKey['ORIG'] = $this->transaction('ORIG', '2026-11-23T13:00:00', [
+            'AmountDebit'         => 40.05,
+            'RelatedTransactions' => $related,
+        ]);
+        $this->givenInvoice([]);
+        $this->givenStatuses($byKey);
+
+        $response = $this->resolver()->resolve(
+            'refund',
+            'ideal',
+            ['invoice' => '300000501', 'originalTransactionKey' => 'ORIG', 'amountCredit' => 10, 'orderStoreId' => 1],
+            $this->started()
+        );
+
+        $this->assertSame('NEW', $response->getTransactionKey());
     }
 
     public function testCandidateExactlyAtTheClockToleranceIsAccepted(): void
