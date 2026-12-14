@@ -159,6 +159,7 @@ class PayPerEmailProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
             ['frompayperemail', '1'],
         ]);
         $pushRequestMock->method('getTransactionMethod')->willReturn('payperemail');
+        $pushRequestMock->method('getAmount')->willReturn('100.00');
         $pushRequestMock->method('getTransactions')->willReturn('');
         $pushRequestMock->method('getDatarequest')->willReturn('');
         $pushRequestMock->method('getRelatedtransactionRefund')->willReturn('');
@@ -649,7 +650,7 @@ class PayPerEmailProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->setProperty('order', $order, $instance);
         $this->setProperty('payment', $payment, $instance);
         $this->setProperty('pushRequest', $this->createPushRequest(
-            ['getTransactionMethod' => 'payperemail', 'getTransactions' => 'B2B_KEY'],
+            ['getTransactionMethod' => 'payperemail', 'getTransactions' => 'B2B_KEY', 'getAmount' => '100.00'],
             ['frompayperemail' => '1']
         ), $instance);
 

@@ -15,6 +15,13 @@ class TransferProcessor extends DefaultProcessor
     public const BUCKAROO_APPLIED_TRANSFER_TRANSACTIONS = 'buckaroo_applied_transfer_transactions';
 
     /**
+     * Whether invoiceShouldBeSaved() deducted the amount of this push from the order totals
+     *
+     * @var bool
+     */
+    private bool $instalmentDeducted = false;
+
+    /**
      * Get the payment details (amount, description) for the push.
      *
      * @param string $message
@@ -64,6 +71,7 @@ class TransferProcessor extends DefaultProcessor
     protected function invoiceShouldBeSaved(array &$paymentDetails): bool
     {
         $amount = $paymentDetails['amount'];
+        $this->instalmentDeducted = false;
 
         $this->logger->addDebug(sprintf(
             '[PUSH - Transfer] | [Webapi] | [%s:%s] - Update totals by amount from request | order: %s',
@@ -112,6 +120,7 @@ class TransferProcessor extends DefaultProcessor
             // The pushed amount is in the order currency; the base_* totals need it in the base currency.
             $baseAmount = $this->toBaseCurrencyAmount((float)$amount);
 
+            $this->instalmentDeducted = true;
             $this->order->setTotalDue($this->order->getTotalDue() - $amount);
             $this->order->setBaseTotalDue($this->order->getBaseTotalDue() - $baseAmount);
 
@@ -130,6 +139,20 @@ class TransferProcessor extends DefaultProcessor
         }
 
         return $saveInvoice;
+    }
+
+    /**
+     * Leave the settlement check to the instalment handling once it has matched this payment
+     *
+     * When invoiceShouldBeSaved() deducted this instalment from the order totals, the remaining total due no
+     * longer includes it; comparing the instalment with it again would hold a paid order. A single payment
+     * that was not deducted is checked like any other.
+     *
+     * @return bool
+     */
+    protected function checksSettlementOnShipment(): bool
+    {
+        return !$this->instalmentDeducted && parent::checksSettlementOnShipment();
     }
 
     /**
