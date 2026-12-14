@@ -244,17 +244,20 @@ class OutcomeResolver
         ?bool $wasTest,
         int $deadline = PHP_INT_MAX
     ): array {
+        // Buckaroo lists transactions oldest first and the one this request created is among the newest:
+        // read both lists from the end so the candidate limit never cuts it off.
         $keys = [];
 
         if ($invoice !== '') {
-            foreach ($this->adapter->getTransactionsByInvoice($method, $storeId, $invoice, $wasTest) as $transaction) {
+            $listed = $this->adapter->getTransactionsByInvoice($method, $storeId, $invoice, $wasTest);
+            foreach (array_reverse($listed) as $transaction) {
                 $keys[$transaction['key']] = true;
             }
         }
 
         if ($originalKey !== '') {
             $original = $this->adapter->getTransactionStatus($method, $storeId, $originalKey, $wasTest);
-            foreach ((array)$original->get('RelatedTransactions') as $related) {
+            foreach (array_reverse((array)$original->get('RelatedTransactions')) as $related) {
                 if (!empty($related['RelatedTransactionKey'])) {
                     $keys[(string)$related['RelatedTransactionKey']] = true;
                 }
