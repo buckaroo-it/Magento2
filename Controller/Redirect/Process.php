@@ -28,6 +28,7 @@ use Buckaroo\Magento2\Model\Service\Order\ReservationNumberStore;
 use Buckaroo\Magento2\Model\Method\BuckarooAdapter;
 use Buckaroo\Magento2\Model\OrderStatusFactory;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Model\Service\Order as OrderService;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
 use Buckaroo\Magento2\Service\Sales\Quote\Recreate;
@@ -147,6 +148,11 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
     private $fastCheckoutOrderUpdate;
 
     /**
+     * @var TransactionMode
+     */
+    private TransactionMode $transactionMode;
+
+    /**
      * @var LockManagerWrapper
      */
     protected $lockManager;
@@ -197,6 +203,7 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
      * @param OrderPaymentRepositoryInterface $paymentRepository
      * @param ReservationNumberStore $reservationNumberStore
      * @param FastCheckoutOrderUpdate|null $fastCheckoutOrderUpdate
+     * @param TransactionMode|null $transactionMode
      * @SuppressWarnings(PHPMD.ExcessiveParameterList)
      */
     public function __construct(
@@ -219,10 +226,12 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
         CartRepositoryInterface $cartRepository,
         OrderPaymentRepositoryInterface $paymentRepository,
         ReservationNumberStore $reservationNumberStore,
-        ?FastCheckoutOrderUpdate $fastCheckoutOrderUpdate = null
+        ?FastCheckoutOrderUpdate $fastCheckoutOrderUpdate = null,
+        ?TransactionMode $transactionMode = null
     ) {
         parent::__construct($context);
         $this->fastCheckoutOrderUpdate = $fastCheckoutOrderUpdate;
+        $this->transactionMode = $transactionMode ?? new TransactionMode();
         $this->reservationNumberStore = $reservationNumberStore;
         $this->orderRepository = $orderRepository;
         $this->cartRepository = $cartRepository;
@@ -430,10 +439,26 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
         }
 
         try {
-            $this->order = $this->orderRequestService->getOrderByRequest($this->redirectRequest);
+            $order = $this->orderRequestService->getOrderByRequest($this->redirectRequest);
         } catch (BuckarooException $e) {
             return $this->handleOrderNotFound($e);
         }
+
+        // Checked before the order is kept, so nothing after this controller treats the return as one for it
+        if (!$this->transactionMode->matchesOrder($order, $this->redirectRequest)) {
+            $this->logger->addError(sprintf(
+                '[REDIRECT] | [Controller] | [%s:%s] - Return environment does not match the order | order: %s',
+                __METHOD__,
+                __LINE__,
+                $order->getIncrementId()
+            ));
+            $this->messageManager->addErrorMessage(
+                __(self::GENERAL_ERROR_MESSAGE) // phpcs:ignore Magento2.Translation.ConstantUsage
+            );
+            return $this->_redirect('/');
+        }
+
+        $this->order = $order;
 
         return null;
     }

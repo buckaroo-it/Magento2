@@ -178,6 +178,7 @@
 "Refund failed ! Status : %1 and the order does not contain an invoice","Rückerstattung fehlgeschlagen ! Status: %1 und die Bestellung enthält keine Rechnung"
 "Skipped handling this push, duplicate","Bearbeitung dieses Pushs übersprungen, Duplikat"
 "Signature from push is incorrect","Signatur von Push ist falsch"
+"Push does not match the order","Push stimmt nicht mit der Bestellung überein"
 "Signature from push is correct but the order can not receive updates","Die Signatur von Push ist korrekt, aber die Bestellung kann keine Updates erhalten"
 "There was no order found by transaction Id","Er wird von der Transaktions-ID bestimmt"
 "Invalid status send by buckaroo, but the payment amount was correct.","Ungültiger Status von buckaroo gesendet, aber der Zahlungsbetrag war korrekt."

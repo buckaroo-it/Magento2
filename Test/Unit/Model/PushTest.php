@@ -12,10 +12,12 @@ use Buckaroo\Magento2\Model\Push\PushProcessorsFactory;
 use Buckaroo\Magento2\Model\Push\PushProcessorInterface;
 use Buckaroo\Magento2\Model\Push\PushTransactionType;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Service\Push\KlarnaMorDataRequestPushDetector;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
 use Buckaroo\Magento2\Service\Store\StoreEmulator;
 use Magento\Sales\Model\Order;
+use Magento\Sales\Model\Order\Payment;
 use Magento\Store\Model\Store;
 use PHPUnit\Framework\MockObject\MockObject;
 
@@ -96,6 +98,7 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
             'lockManager' => $this->lockManagerMock,
             'klarnaMorDataRequestPushDetector' => $this->klarnaMorDataRequestPushDetectorMock,
             'storeEmulator' => $this->storeEmulatorMock,
+            'transactionMode' => new TransactionMode(),
         ] + $args);
     }
 
@@ -177,6 +180,38 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
 
         $this->expectException(BuckarooException::class);
         $this->expectExceptionMessage('Signature from push is incorrect');
+
+        $instance->receivePush();
+    }
+
+    public function testReceivePushRefusesATestPushForALiveOrder()
+    {
+        $storeMock = $this->getFakeMock(Store::class)->getMock();
+
+        $paymentMock = $this->getFakeMock(Payment::class)->onlyMethods(['getAdditionalInformation'])->getMock();
+        $paymentMock->method('getAdditionalInformation')
+            ->with(TransactionMode::ORDER_TRANSACTION_MODE)
+            ->willReturn(TransactionMode::MODE_LIVE);
+
+        $orderMock = $this->getFakeMock(Order::class)->getMock();
+        $orderMock->method('getIncrementId')->willReturn('123456');
+        $orderMock->method('getStore')->willReturn($storeMock);
+        $orderMock->method('getPayment')->willReturn($paymentMock);
+
+        $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
+        $this->lockManagerMock->method('lockOrder')->willReturn(true);
+
+        $this->pushRequestMock->method('validate')->with($storeMock)->willReturn(true);
+        $this->pushRequestMock->method('isTest')->willReturn(true);
+
+        $this->pushProcessorsFactoryMock->expects($this->never())->method('get');
+        $this->lockManagerMock->expects($this->once())->method('unlockOrder')->with('123456');
+
+        $instance = $this->getInstance();
+
+        $this->expectException(BuckarooException::class);
+        $this->expectExceptionMessage('Push does not match the order');
 
         $instance->receivePush();
     }

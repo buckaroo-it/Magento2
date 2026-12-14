@@ -21,6 +21,7 @@ use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Push\PushProcessorsFactory;
 use Buckaroo\Magento2\Model\Push\PushTransactionType;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Service\Push\KlarnaMorDataRequestPushDetector;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
 use Buckaroo\Magento2\Service\Push\ReceivedTransactionStatusRestorer;
@@ -28,6 +29,7 @@ use Buckaroo\Magento2\Service\Store\StoreEmulator;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ * @SuppressWarnings(PHPMD.ExcessiveParameterList)
  */
 class Push implements PushInterface
 {
@@ -82,6 +84,11 @@ class Push implements PushInterface
     private $statusRestorer;
 
     /**
+     * @var TransactionMode
+     */
+    private TransactionMode $transactionMode;
+
+    /**
      * @param BuckarooLoggerInterface                $logger
      * @param RequestPushFactory                     $requestPushFactory
      * @param PushProcessorsFactory                  $pushProcessorsFactory
@@ -91,6 +98,7 @@ class Push implements PushInterface
      * @param KlarnaMorDataRequestPushDetector       $klarnaMorDataRequestPushDetector
      * @param StoreEmulator|null                     $storeEmulator
      * @param ReceivedTransactionStatusRestorer|null $statusRestorer
+     * @param TransactionMode|null                   $transactionMode
      */
     public function __construct(
         BuckarooLoggerInterface $logger,
@@ -101,7 +109,8 @@ class Push implements PushInterface
         LockManagerWrapper $lockManager,
         KlarnaMorDataRequestPushDetector $klarnaMorDataRequestPushDetector,
         ?StoreEmulator $storeEmulator = null,
-        ?ReceivedTransactionStatusRestorer $statusRestorer = null
+        ?ReceivedTransactionStatusRestorer $statusRestorer = null,
+        ?TransactionMode $transactionMode = null
     ) {
         $this->logger = $logger;
         $this->pushRequest = $requestPushFactory->create();
@@ -112,6 +121,7 @@ class Push implements PushInterface
         $this->klarnaMorDataRequestPushDetector = $klarnaMorDataRequestPushDetector;
         $this->storeEmulator = $storeEmulator;
         $this->statusRestorer = $statusRestorer;
+        $this->transactionMode = $transactionMode ?? new TransactionMode();
     }
 
     /**
@@ -173,6 +183,16 @@ class Push implements PushInterface
                 $this->logger->addDebug('
                     [PUSH] | [Webapi] | [' . __METHOD__ . ':' . __LINE__ . '] - Invalid push signature');
                 throw new BuckarooException(__('Signature from push is incorrect'));
+            }
+
+            if (!$this->transactionMode->matchesOrder($order, $this->pushRequest)) {
+                $this->logger->addDebug(sprintf(
+                    '[PUSH] | [Webapi] | [%s:%s] - Push environment does not match the order | order: %s',
+                    __METHOD__,
+                    __LINE__,
+                    $orderIncrementID
+                ));
+                throw new BuckarooException(__('Push does not match the order'));
             }
 
             // Process Push in the order's store scope

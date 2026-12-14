@@ -330,7 +330,7 @@ class JsonPushRequest extends AbstractPushRequest implements PushRequestInterfac
      */
     public function isTest(): bool
     {
-        return $this->request["IsTest"] ?? false;
+        return filter_var($this->request["IsTest"] ?? false, FILTER_VALIDATE_BOOLEAN);
     }
 
     /**

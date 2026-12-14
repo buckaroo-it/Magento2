@@ -24,6 +24,7 @@ use Buckaroo\Magento2\Model\OrderStatusFactory;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
 use Buckaroo\Magento2\Model\Service\Order as OrderService;
 use Buckaroo\Magento2\Model\Service\Order\ReservationNumberStore;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
 use Buckaroo\Magento2\Service\Sales\Quote\Recreate;
 use Buckaroo\Magento2\Service\SpamLimitService;
@@ -54,6 +55,7 @@ use PHPUnit\Framework\MockObject\MockObject;
  * @SuppressWarnings(PHPMD.TooManyFields)
  * @SuppressWarnings(PHPMD.TooManyPublicMethods)
  * @SuppressWarnings(PHPMD.ExcessiveClassComplexity)
+ * @SuppressWarnings(PHPMD.ExcessivePublicCount)
  */
 class ProcessTest extends BaseTest
 {
@@ -396,6 +398,59 @@ class ProcessTest extends BaseTest
         $this->assertSame([['/', []]], $this->redirects);
         $this->assertSame([self::GENERAL_ERROR], $this->errorMessages);
         $this->assertSame([], $this->sessionWrites);
+    }
+
+    public function testTestReturnForALiveOrderRedirectsHomeWithoutTouchingTheOrder(): void
+    {
+        $instance = $this->buildInstance([
+            'status'          => '190',
+            'transactionMode' => TransactionMode::MODE_LIVE,
+            'isTest'          => true,
+        ]);
+
+        $this->lockManager->expects($this->never())->method('lockOrder');
+        $this->payment->expects($this->never())->method('setAdditionalInformation');
+        $this->orderRequestService->expects($this->never())->method('sendOrderEmail');
+        $this->orderService->expects($this->never())->method('cancel');
+        $this->quoteRecreate->expects($this->never())->method('recreate');
+
+        $instance->execute();
+
+        $this->assertSame([['/', []]], $this->redirects);
+        $this->assertSame([self::GENERAL_ERROR], $this->errorMessages);
+        $this->assertSame([], $this->sessionWrites);
+        $this->assertSame([], $this->events);
+        // Plugins on execute() (the headless return) read the order from the controller: a refused return
+        // must not expose it, as with an invalid signature
+        $this->assertNull($instance->getOrder());
+    }
+
+    /**
+     * @param string|null $transactionMode
+     * @param bool        $isTest
+     */
+    #[DataProvider('matchingReturnProvider')]
+    public function testReturnMatchingTheOrderReachesTheSuccessPage(?string $transactionMode, bool $isTest): void
+    {
+        $instance = $this->buildInstance([
+            'status'          => '190',
+            'transactionMode' => $transactionMode,
+            'isTest'          => $isTest,
+        ]);
+
+        $instance->execute();
+
+        $this->assertSame([['checkout/onepage/success', []]], $this->redirects);
+        $this->assertSame([], $this->errorMessages);
+    }
+
+    public static function matchingReturnProvider(): array
+    {
+        return [
+            'live return, live order'          => [TransactionMode::MODE_LIVE, false],
+            'test return, test order'          => [TransactionMode::MODE_TEST, true],
+            'test return, mode not stored'     => [null, true],
+        ];
     }
 
     public function testEmptyReturnRestoresTheLastOrderQuoteAndRedirectsToTheCart(): void
@@ -876,6 +931,8 @@ class ProcessTest extends BaseTest
             'orderData'                 => [],
             'originalTransactionKey'    => 'TRX-1',
             'fastCheckoutApplied'       => false,
+            'transactionMode'           => null,
+            'isTest'                    => false,
         ], $overrides);
 
         $store = $this->getFakeMock(StoreInterface::class)->getMock();
@@ -893,6 +950,7 @@ class ProcessTest extends BaseTest
         $this->payment->method('getAdditionalInformation')->willReturnMap([
             ['buckaroo_original_transaction_key', $this->scenario['originalTransactionKey']],
             [InvoiceHandlingOptions::INVOICE_HANDLING, $this->scenario['invoiceHandling']],
+            [TransactionMode::ORDER_TRANSACTION_MODE, $this->scenario['transactionMode']],
         ]);
 
         $this->order = $this->getFakeMock(Order::class)
@@ -919,6 +977,7 @@ class ProcessTest extends BaseTest
         $this->pushRequest->method('getOriginalRequest')->willReturn([]);
         $this->pushRequest->method('getStatusCode')->willReturn($this->scenario['status']);
         $this->pushRequest->method('validate')->willReturn($this->scenario['valid']);
+        $this->pushRequest->method('isTest')->willReturn($this->scenario['isTest']);
         $this->pushRequest->method('getTransactions')->willReturn($this->scenario['transactions']);
         $this->pushRequest->method('hasPostData')->willReturnCallback(
             fn ($name, $value) => ($this->scenario['postData'][$name] ?? null) === $value
@@ -1019,6 +1078,7 @@ class ProcessTest extends BaseTest
             'cartRepository'      => $this->cartRepository,
             'reservationNumberStore' => $this->reservationNumberStore,
             'fastCheckoutOrderUpdate' => $this->fastCheckoutOrderUpdate,
+            'transactionMode'     => new TransactionMode(),
         ]);
     }
 
