@@ -258,7 +258,7 @@ class HttppostPushRequest extends AbstractPushRequest implements PushRequestInte
      */
     public function isTest(): bool
     {
-        return $this->request['brq_test'] ?? false;
+        return filter_var($this->request['brq_test'] ?? false, FILTER_VALIDATE_BOOLEAN);
     }
 
     /**
