@@ -148,7 +148,8 @@ class DefaultTransaction implements ClientInterface
                     ),
                     (string)$this->getRequestAction($data),
                     (string)($data['invoice'] ?? ''),
-                    $e
+                    $e,
+                    $this->adapter->lastRequestWasTest()
                 );
             }
 

@@ -28,6 +28,13 @@ use Buckaroo\Magento2\Gateway\Request\CreditManagement\BuilderComposite;
 class TransactionOperationValidator
 {
     /**
+     * Request key that marks a follow-up sent with another action, e.g. a Klarna capture sent as pay
+     *
+     * Set by FollowUpOperationDataBuilder. Like the stored test flag it is not sent: the SDK ignores keys it does not know.
+     */
+    public const FOLLOW_UP_OPERATION = 'buckaroo_follow_up_operation';
+
+    /**
      * List of post-transaction actions that should skip active payment method check
      *
      * @var array
@@ -46,6 +53,8 @@ class TransactionOperationValidator
             TransactionType::CAPTURE,
             TransactionType::CANCEL,
             TransactionType::CANCEL_RESERVE,
+            TransactionType::UPDATE_RESERVE,
+            TransactionType::EXTEND_RESERVE,
         ];
     }
 
@@ -56,6 +65,8 @@ class TransactionOperationValidator
      * - Refund operations
      * - Capture operations
      * - Cancel/void operations (cancelAuthorize, cancelReserve)
+     * - Reservation updates (updateReserve, extendReserve)
+     * - Requests marked as a follow-up (see FOLLOW_UP_OPERATION)
      * - Credit management refunds and voids
      *
      * @param string $action The transaction action (e.g., 'refund', 'capture', 'cancelAuthorize')
@@ -67,6 +78,11 @@ class TransactionOperationValidator
     {
         // Check if action is in the list of post-transaction actions
         if (in_array($action, $this->postTransactionActions, true)) {
+            return true;
+        }
+
+        // A follow-up the command marked as one, although its action is not on the list
+        if (($data[self::FOLLOW_UP_OPERATION] ?? false) === true) {
             return true;
         }
 
