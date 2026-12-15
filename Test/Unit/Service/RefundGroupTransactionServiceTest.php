@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Test\Unit\Service;
 
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Helper\PaymentGroupTransaction;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter;
@@ -1147,6 +1148,62 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     }
 
     /**
+     * @return array<string, array{0: array<string, mixed>, 1: bool|null}>
+     */
+    public static function storedEnvironmentProvider(): array
+    {
+        return [
+            'stored live'        => [[TransactionMode::ORDER_TRANSACTION_MODE => 'live'], false],
+            'stored test'        => [[TransactionMode::ORDER_TRANSACTION_MODE => 'test'], true],
+            'only the test flag' => [['buckaroo_payment_in_test_mode' => true], true],
+            'nothing stored'     => [[], null],
+        ];
+    }
+
+    /**
+     * Earlier refunds are looked up in the environment the order was paid in, like the refunds themselves
+     *
+     * @param array     $information
+     * @param bool|null $expectedWasTest
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('storedEnvironmentProvider')]
+    public function testUnrecordedRefundsAreLookedUpInTheStoredEnvironment(array $information, ?bool $expectedWasTest): void
+    {
+        $this->groupTransaction(null);
+        $this->postGiftcards(['B1DA75BE2400480B86D1D37817B81DB1|fashioncheque|10.00' => '10.00']);
+        $ideal = $this->row('ideal', 'IDKEY', 30.00);
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([$ideal]);
+        $lookups = [];
+        $this->useBuckaroo(
+            ['fashioncheque' => [], 'ideal' => ['IDKEY']],
+            [
+                'fashioncheque|B1DA75BE2400480B86D1D37817B81DB1' => $this->originalStatus([]),
+                'ideal|IDKEY' => $this->originalStatus([['RelationType' => 'refund', 'RelatedTransactionKey' => 'R2']]),
+                'ideal|R2' => $this->refundStatus('IDKEY', 30.00, '2026-11-25 12:00:00'),
+            ],
+            $expectedWasTest,
+            $lookups
+        );
+
+        $orderPayment = $this->getFakeMock(Payment::class)->getMock();
+        $orderPayment->method('getAdditionalInformation')->willReturnCallback(
+            static fn ($key = null) => $key === null ? $information : ($information[$key] ?? null)
+        );
+        $buildSubject = [
+            'payment' => $this->createPaymentDataObject(40.00, [
+                'creditmemos'  => ['2026-11-25 10:00:00'],
+                'orderPayment' => $orderPayment,
+            ]),
+            'amount'  => 40.00,
+        ];
+
+        $this->assertSame(0, $this->service->refundGroupTransactions($buildSubject));
+        $this->assertSentRefunds([['fashioncheque', 10.00, 'B1DA75BE2400480B86D1D37817B81DB1']]);
+        $this->assertNotEmpty($lookups);
+        $this->assertSame(array_fill(0, count($lookups), $expectedWasTest), $lookups);
+    }
+
+    /**
      * @param array $expected [payment_method, amountCredit, originalTransactionKey]
      */
     private function assertSentRefunds(array $expected): void
@@ -1171,22 +1228,26 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
      * Buckaroo answers for the unrecorded refund check
      *
      * @param array $byInvoice service code => transaction keys listed for the order
-     * @param array $statuses  "servicecode|key" => status
+     * @param array     $statuses  "servicecode|key" => status
+     * @param bool|null $wasTest   Environment every lookup must search
+     * @param array     $lookups   Filled with the environment of each lookup
      */
-    private function useBuckaroo(array $byInvoice, array $statuses): void
+    private function useBuckaroo(array $byInvoice, array $statuses, ?bool $wasTest = null, array &$lookups = []): void
     {
         $adapter = $this->getFakeMock(BuckarooAdapter::class)->getMock();
         $adapter->method('getTransactionsByInvoice')->willReturnCallback(
-            static function ($method, $storeId, $invoice) use ($byInvoice) {
-                if ($storeId !== 1 || $invoice !== '000000077') {
+            static function ($method, $storeId, $invoice, $lookupWasTest = null) use ($byInvoice, $wasTest, &$lookups) {
+                $lookups[] = $lookupWasTest;
+                if ($storeId !== 1 || $invoice !== '000000077' || $lookupWasTest !== $wasTest) {
                     throw new \InvalidArgumentException('Unexpected lookup');
                 }
                 return array_map(static fn ($key) => ['key' => $key, 'status' => 190], $byInvoice[$method]);
             }
         );
         $adapter->method('getTransactionStatus')->willReturnCallback(
-            static function ($method, $storeId, $key) use ($statuses) {
-                if ($storeId !== 1 || !isset($statuses[$method . '|' . $key])) {
+            static function ($method, $storeId, $key, $lookupWasTest = null) use ($statuses, $wasTest, &$lookups) {
+                $lookups[] = $lookupWasTest;
+                if ($storeId !== 1 || !isset($statuses[$method . '|' . $key]) || $lookupWasTest !== $wasTest) {
                     throw new \InvalidArgumentException('Unexpected lookup');
                 }
                 return $statuses[$method . '|' . $key];
@@ -1329,6 +1390,9 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
             $order->method('getBaseCurrencyCode')->willReturn($baseCurrency);
             $order->method('getOrderCurrencyCode')->willReturn($orderCurrency);
             $order->method('getBaseToOrderRate')->willReturn($rate);
+        }
+        if (isset($options['orderPayment'])) {
+            $order->method('getPayment')->willReturn($options['orderPayment']);
         }
         if (isset($options['lastname'])) {
             $order->method('getBillingAddress')->willReturn(new DataObject(['lastname' => $options['lastname']]));
