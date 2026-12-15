@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Service\Transaction;
 
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter;
 use Buckaroo\Magento2\Service\Order\CancelGuard;
@@ -139,7 +140,8 @@ class UnknownOutcomeReconciler
         $transactions = $this->adapter->getTransactionsByInvoice(
             str_replace('buckaroo_magento2_', '', (string)$payment->getMethod()),
             (int)$order->getStoreId(),
-            (string)$order->getIncrementId()
+            (string)$order->getIncrementId(),
+            (new TransactionMode())->wasTest($payment)
         );
         $statuses = array_map(fn(array $transaction) => (int)$transaction['status'], $transactions);
 

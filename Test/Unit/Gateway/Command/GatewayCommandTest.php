@@ -327,6 +327,52 @@ class GatewayCommandTest extends BaseTest
         $this->createCommand(null, true, true, true, false, $messageManager)->execute($commandSubject);
     }
 
+    /**
+     * @return array<string, array{0: bool, 1: string}>
+     */
+    public static function lostRequestEnvironmentProvider(): array
+    {
+        return [
+            'went to test' => [true, \Buckaroo\Magento2\Model\Validator\TransactionMode::MODE_TEST],
+            'went live'    => [false, \Buckaroo\Magento2\Model\Validator\TransactionMode::MODE_LIVE],
+        ];
+    }
+
+    /**
+     * The order waits for a status check, which must search the environment the lost request went to
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('lostRequestEnvironmentProvider')]
+    public function testLostAnswerStoresTheEnvironmentTheRequestWentTo(bool $wentToTest, string $expectedMode): void
+    {
+        $commandSubject = $this->createCommandSubject();
+        $this->methodInstance->method('getCode')->willReturn('buckaroo_magento2_applepay');
+        $stored = [];
+        $this->paymentDO->getPayment()->method('setAdditionalInformation')
+            ->willReturnCallback(function ($key, $value) use (&$stored) {
+                $stored[$key] = $value;
+                return $this->paymentDO->getPayment();
+            });
+
+        $this->expectLockAcquiredAndReleased();
+        $this->requestBuilder->method('build')->willReturn(['invoice' => self::ORDER_INCREMENT_ID]);
+        $this->transferFactory->method('create')->willReturn($this->createMock(TransferInterface::class));
+        $this->client->method('placeRequest')->willThrowException(
+            new \Buckaroo\Magento2\Exception\UnknownOutcomeException(
+                __('lost'),
+                'pay',
+                self::ORDER_INCREMENT_ID,
+                null,
+                $wentToTest
+            )
+        );
+
+        $messageManager = $this->createMock(\Magento\Framework\Message\ManagerInterface::class);
+        $this->createCommand(null, true, true, true, false, $messageManager)->execute($commandSubject);
+
+        $this->assertSame($expectedMode, $stored[\Buckaroo\Magento2\Model\Validator\TransactionMode::ORDER_TRANSACTION_MODE]);
+        $this->assertArrayHasKey(\Buckaroo\Magento2\Service\Order\CancelGuard::OUTCOME_UNKNOWN, $stored);
+    }
+
     public function testLostAnswerToARedirectPaymentStillFails(): void
     {
         $commandSubject = $this->createCommandSubject();

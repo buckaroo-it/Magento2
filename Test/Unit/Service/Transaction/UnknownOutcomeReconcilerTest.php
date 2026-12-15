@@ -16,6 +16,7 @@ namespace Buckaroo\Magento2\Test\Unit\Service\Transaction;
 
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Service\Order\CancelGuard;
 use Buckaroo\Magento2\Service\Transaction\UnknownOutcomeReconciler;
 use Magento\Sales\Api\OrderRepositoryInterface;
@@ -117,6 +118,31 @@ class UnknownOutcomeReconcilerTest extends TestCase
         $this->adapter->expects($this->never())->method('getTransactionsByInvoice');
 
         $this->reconciler()->reconcile($this->order(60, [CancelGuard::OUTCOME_UNKNOWN => null]), self::NOW);
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: bool|null}>
+     */
+    public static function storedEnvironmentProvider(): array
+    {
+        return [
+            'stored live'        => [[TransactionMode::ORDER_TRANSACTION_MODE => 'live'], false],
+            'stored test'        => [[TransactionMode::ORDER_TRANSACTION_MODE => 'test'], true],
+            'only the test flag' => [['buckaroo_payment_in_test_mode' => true], true],
+            'nothing stored'     => [[], null],
+        ];
+    }
+
+    #[DataProvider('storedEnvironmentProvider')]
+    public function testTransactionsAreLookedUpInTheStoredEnvironment(array $info, ?bool $expectedWasTest): void
+    {
+        $this->adapter->expects($this->once())
+            ->method('getTransactionsByInvoice')
+            ->with('applepay', 1, '300000524', $this->identicalTo($expectedWasTest))
+            ->willReturn([['key' => 'KEY0', 'status' => 791]]);
+        $this->cancelGuard->expects($this->never())->method('runLocked');
+
+        $this->reconciler()->reconcile($this->order(60, $info), self::NOW);
     }
 
     /**

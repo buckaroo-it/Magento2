@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Gateway\Command;
 
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Gateway\Helper\GatewayFailureDescription;
 use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
 use Buckaroo\Magento2\Exception\UnknownOutcomeException;
@@ -268,6 +269,13 @@ class GatewayCommand implements CommandInterface
         }
 
         $payment->setAdditionalInformation(CancelGuard::OUTCOME_UNKNOWN, time());
+        // No answer stores the environment, but the later status check must search the one the request went to
+        if ($cause->requestWasTest() !== null) {
+            $payment->setAdditionalInformation(
+                TransactionMode::ORDER_TRANSACTION_MODE,
+                $cause->requestWasTest() ? TransactionMode::MODE_TEST : TransactionMode::MODE_LIVE
+            );
+        }
         $order->addCommentToStatusHistory(__(
             'Buckaroo did not answer in time. The payment may have been processed; the order waits for'
             . ' Buckaroo\'s confirmation.'

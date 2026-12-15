@@ -35,18 +35,40 @@ class UnknownOutcomeException extends ClientException
     private string $invoice;
 
     /**
+     * @var bool|null
+     */
+    private ?bool $requestWasTest;
+
+    /**
      * Constructor
      *
      * @param Phrase          $phrase
      * @param string          $action
      * @param string          $invoice
      * @param \Exception|null $cause
+     * @param bool|null       $requestWasTest Whether the request went to the test environment, null when unknown
      */
-    public function __construct(Phrase $phrase, string $action, string $invoice, ?\Exception $cause = null)
-    {
+    public function __construct(
+        Phrase $phrase,
+        string $action,
+        string $invoice,
+        ?\Exception $cause = null,
+        ?bool $requestWasTest = null
+    ) {
         parent::__construct($phrase, $cause);
         $this->action = $action;
         $this->invoice = $invoice;
+        $this->requestWasTest = $requestWasTest;
+    }
+
+    /**
+     * Whether the request went to the test environment, null when unknown
+     *
+     * @return bool|null
+     */
+    public function requestWasTest(): ?bool
+    {
+        return $this->requestWasTest;
     }
 
     /**

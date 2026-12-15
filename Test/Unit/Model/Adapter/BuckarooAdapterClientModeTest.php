@@ -111,6 +111,38 @@ class BuckarooAdapterClientModeTest extends TestCase
         $this->assertSame(['afterpay'], $requestedTypes);
     }
 
+    public static function storedModeProvider(): array
+    {
+        return [
+            'stored test, method off'  => ['0', true, Config::TEST_MODE],
+            'stored live, method off'  => ['0', false, Config::LIVE_MODE],
+            'stored test, method live' => ['2', true, Config::TEST_MODE],
+            'stored live, method test' => ['1', false, Config::LIVE_MODE],
+        ];
+    }
+
+    /**
+     * A follow-up (e.g. a Klarna KP capture marked as one) uses the stored mode, also when the method is off
+     */
+    #[DataProvider('storedModeProvider')]
+    public function testFollowUpUsesTheStoredMode(string $methodActive, bool $storedTest, string $expectedMode): void
+    {
+        $method = new \ReflectionMethod(BuckarooAdapter::class, 'getClientMode');
+
+        $this->assertSame(
+            $expectedMode,
+            $method->invoke($this->createAdapter($methodActive), '1', 1, 'klarnakp', true, $storedTest)
+        );
+    }
+
+    public function testNewPaymentWithTheMethodOffThrows(): void
+    {
+        $method = new \ReflectionMethod(BuckarooAdapter::class, 'getClientMode');
+
+        $this->expectException(Exception::class);
+        $method->invoke($this->createAdapter('0'), '1', 1, 'klarnakp', false, true);
+    }
+
     public function testNoRequestEnvironmentIsKnownBeforeTheFirstRequest(): void
     {
         $this->assertNull($this->createAdapter('2')->lastRequestWasTest());

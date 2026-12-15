@@ -520,6 +520,29 @@ class DefaultTransactionTest extends BaseTest
         $this->assertSame(['object' => $resolved], $result);
     }
 
+    /**
+     * @return array<string, array{0: bool|null}>
+     */
+    public static function requestEnvironmentProvider(): array
+    {
+        return ['test' => [true], 'live' => [false], 'unknown' => [null]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('requestEnvironmentProvider')]
+    public function testUnknownOutcomeCarriesTheEnvironmentTheRequestWentTo(?bool $lastRequestWasTest): void
+    {
+        $this->adapterMock->method('lastRequestWasTest')->willReturn($lastRequestWasTest);
+
+        try {
+            $this->createClientWithLostAnswer(null)
+                ->placeRequest($this->createTransfer(['payment_method' => 'applepay', 'invoice' => '000003523']));
+            $this->fail('Expected an UnknownOutcomeException');
+        } catch (UnknownOutcomeException $e) {
+            $this->assertSame($lastRequestWasTest, $e->requestWasTest());
+            $this->assertSame('000003523', $e->getInvoice());
+        }
+    }
+
     public function testLostAnswerWithoutFoundTransactionIsAnUnknownOutcome(): void
     {
         $this->expectException(UnknownOutcomeException::class);
