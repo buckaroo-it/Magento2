@@ -5,6 +5,7 @@ namespace Buckaroo\Magento2\Model\Service;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Method\BuckarooAdapter;
 use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter as SdkAdapter;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Service\Order\CancelGuard;
 use Buckaroo\Magento2\Service\Order\OrderCommentHistoryService;
 use Magento\Framework\App\ObjectManager;
@@ -150,7 +151,8 @@ class CancelOrder
             $status = $this->getAdapter()->getTransactionStatus(
                 str_replace('buckaroo_magento2_', '', (string)$payment->getMethod()),
                 (int)$order->getStoreId(),
-                $transactionKey
+                $transactionKey,
+                (new TransactionMode())->wasTest($payment)
             );
         } catch (\Throwable $th) {
             // Unknown: do not cancel what may be paid

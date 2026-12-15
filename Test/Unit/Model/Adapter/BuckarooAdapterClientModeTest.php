@@ -18,6 +18,7 @@ use Buckaroo\Config\Config;
 use Buckaroo\Magento2\Exception;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter;
+use Buckaroo\Magento2\Model\ConfigProvider\Account;
 use Buckaroo\Magento2\Model\ConfigProvider\Factory as ConfigProviderFactory;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\AbstractConfigProvider;
 use Buckaroo\Magento2\Model\PaymentMethodCodeResolver;
@@ -108,6 +109,75 @@ class BuckarooAdapterClientModeTest extends TestCase
         $this->getClientMode('1', '2', 'afterpay', $resolver, $requestedTypes);
 
         $this->assertSame(['afterpay'], $requestedTypes);
+    }
+
+    public function testNoRequestEnvironmentIsKnownBeforeTheFirstRequest(): void
+    {
+        $this->assertNull($this->createAdapter('2')->lastRequestWasTest());
+    }
+
+    public static function lastRequestProvider(): array
+    {
+        return [
+            'method in test' => ['1', true],
+            'method live'    => ['2', false],
+        ];
+    }
+
+    #[DataProvider('lastRequestProvider')]
+    public function testLastRequestEnvironmentIsTheOneTheClientWasSetUpFor(string $methodActive, bool $expected): void
+    {
+        $adapter = $this->createAdapter($methodActive);
+        $setClient = new \ReflectionMethod(BuckarooAdapter::class, 'setClientSdk');
+        $setClient->invoke($adapter, 'ideal', 1, false, null, 'nl-NL');
+
+        $this->assertSame($expected, $adapter->lastRequestWasTest());
+
+        $adapter->_resetState();
+        $this->assertNull($adapter->lastRequestWasTest());
+    }
+
+    /**
+     * Adapter whose account is on and whose method is in the given state
+     *
+     * @param string $methodActive
+     *
+     * @return BuckarooAdapter
+     */
+    private function createAdapter(string $methodActive): BuckarooAdapter
+    {
+        $config = $this->createMock(AbstractConfigProvider::class);
+        $config->method('getActive')->willReturn($methodActive);
+        $account = $this->getMockBuilder(Account::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getActive', 'getMerchantKey', 'getSecretKey', 'getHttpTimeout', 'getHttpConnectTimeout'])
+            ->getMock();
+        $account->method('getActive')->willReturn('1');
+        $account->method('getMerchantKey')->willReturn('merchant');
+        $account->method('getSecretKey')->willReturn('secret');
+        $account->method('getHttpTimeout')->willReturn(30);
+        $account->method('getHttpConnectTimeout')->willReturn(10);
+
+        $configProviderFactory = $this->createMock(ConfigProviderFactory::class);
+        $configProviderFactory->method('get')->willReturnCallback(
+            fn(string $type) => $type === 'account' ? $account : $config
+        );
+
+        $encryptor = $this->createMock(Encryptor::class);
+        $encryptor->method('decrypt')->willReturnArgument(0);
+        $resolver = $this->createMock(PaymentMethodCodeResolver::class);
+        $resolver->method('resolve')->willReturnCallback(fn(string $code) => 'buckaroo_magento2_' . $code);
+
+        return new BuckarooAdapter(
+            $configProviderFactory,
+            $encryptor,
+            $this->createMock(BuckarooLoggerInterface::class),
+            $this->createMock(ProductMetadataInterface::class),
+            $this->createMock(Resolver::class),
+            $this->createMock(StoreManagerInterface::class),
+            $this->createMock(TransactionOperationValidator::class),
+            $resolver
+        );
     }
 
     /**

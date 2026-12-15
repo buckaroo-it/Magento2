@@ -15,6 +15,8 @@ declare(strict_types=1);
 namespace Buckaroo\Magento2\Model\Validator;
 
 use Buckaroo\Magento2\Api\Data\PushRequestInterface;
+use Buckaroo\Magento2\Observer\AddInTestModeMessage;
+use Magento\Payment\Model\InfoInterface;
 use Magento\Sales\Api\Data\OrderInterface;
 
 /**
@@ -53,5 +55,28 @@ class TransactionMode
         }
 
         return !$request->isTest();
+    }
+
+    /**
+     * Whether the transaction of the payment ran in test mode, or null when that was not recorded
+     *
+     * The stored environment comes first. Orders placed before it was stored only carry the test mode flag,
+     * which was written for test transactions alone.
+     *
+     * @param InfoInterface $payment
+     *
+     * @return bool|null
+     */
+    public function wasTest(InfoInterface $payment): ?bool
+    {
+        $mode = $payment->getAdditionalInformation(self::ORDER_TRANSACTION_MODE);
+        if ($mode === self::MODE_TEST) {
+            return true;
+        }
+        if ($mode === self::MODE_LIVE) {
+            return false;
+        }
+
+        return $payment->getAdditionalInformation(AddInTestModeMessage::PAYMENT_IN_TEST_MODE) === true ? true : null;
     }
 }

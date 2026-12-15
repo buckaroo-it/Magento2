@@ -220,7 +220,9 @@ class DefaultTransaction implements ClientInterface
      */
     private function resolveLostAnswer(string $paymentMethod, array $data, int $startedAt): ?TransactionResponse
     {
-        $wasTest = $data[AddInTestModeMessage::PAYMENT_IN_TEST_MODE] ?? null;
+        // Search the environment the request went to; that is not always the stored one (e.g. a capture sent
+        // with the pay action follows the current configuration)
+        $wasTest = $this->adapter->lastRequestWasTest() ?? $data[AddInTestModeMessage::PAYMENT_IN_TEST_MODE] ?? null;
 
         return $this->getOutcomeResolver()->resolve(
             $this->getRequestAction($data),

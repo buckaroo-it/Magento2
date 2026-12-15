@@ -17,6 +17,7 @@ namespace Buckaroo\Magento2\Test\Unit\Gateway\Http\Client;
 use Buckaroo\Exceptions\TransferException as SdkTransferException;
 use Buckaroo\Magento2\Exception\UnknownOutcomeException;
 use Buckaroo\Magento2\Gateway\Http\Client\DefaultTransaction;
+use Buckaroo\Magento2\Observer\AddInTestModeMessage;
 use Buckaroo\Magento2\Gateway\Http\Client\TransactionType;
 use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter;
 use Buckaroo\Magento2\Model\Adapter\TransportFailureClassifier;
@@ -340,11 +341,14 @@ class DefaultTransactionTest extends BaseTest
      * Client whose request reached Buckaroo but lost its answer, and whose lookup finds $resolved
      *
      * @param TransactionResponse|null $resolved
+     * @param OutcomeResolver|null     $resolver Replaces the default resolver that returns $resolved
      *
      * @return DefaultTransaction
      */
-    private function createClientWithLostAnswer(?TransactionResponse $resolved): DefaultTransaction
-    {
+    private function createClientWithLostAnswer(
+        ?TransactionResponse $resolved,
+        ?OutcomeResolver $resolver = null
+    ): DefaultTransaction {
         $guzzle = new ConnectException(
             'cURL error 28: Operation timed out',
             new Request('POST', 'https://testcheckout.buckaroo.nl/json/Transaction'),
@@ -354,8 +358,10 @@ class DefaultTransactionTest extends BaseTest
         $this->adapterMock->method('execute')
             ->willThrowException(new SdkTransferException('Transfer failed: cURL error 28', 0, $guzzle));
 
-        $resolver = $this->createMock(OutcomeResolver::class);
-        $resolver->expects($this->once())->method('resolve')->willReturn($resolved);
+        if ($resolver === null) {
+            $resolver = $this->createMock(OutcomeResolver::class);
+            $resolver->expects($this->once())->method('resolve')->willReturn($resolved);
+        }
 
         return new DefaultTransaction(
             $this->loggerMock,
@@ -462,6 +468,54 @@ class DefaultTransactionTest extends BaseTest
 
         $result = $this->createClientWithLostAnswer($resolved)
             ->placeRequest($this->createTransfer(['payment_method' => 'sepadirectdebit']));
+
+        $this->assertSame(['object' => $resolved], $result);
+    }
+
+    /**
+     * @return array<string, array{0: bool|null, 1: bool|null, 2: bool|null}>
+     */
+    public static function lostAnswerEnvironmentProvider(): array
+    {
+        return [
+            // A capture sent with the pay action follows the configuration, not the stored environment
+            'request went live, stored test'  => [false, true, false],
+            'request went to test, no flag'   => [true, null, true],
+            'no request recorded, stored test' => [null, true, true],
+            'nothing known'                   => [null, null, null],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('lostAnswerEnvironmentProvider')]
+    public function testLostAnswerIsLookedUpInTheEnvironmentTheRequestWentTo(
+        ?bool $lastRequestWasTest,
+        ?bool $storedTest,
+        ?bool $expectedWasTest
+    ): void {
+        $this->adapterMock->method('lastRequestWasTest')->willReturn($lastRequestWasTest);
+        $resolved = $this->createSdkResponse([
+            'Key'    => 'A3BA0DC8C5804107A01256E05E7FAAB4',
+            'Status' => ['Code' => ['Code' => 190]],
+        ]);
+
+        $resolver = $this->createMock(OutcomeResolver::class);
+        $resolver->expects($this->once())
+            ->method('resolve')
+            ->with(
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->identicalTo($expectedWasTest)
+            )
+            ->willReturn($resolved);
+
+        $data = ['payment_method' => 'sepadirectdebit'];
+        if ($storedTest !== null) {
+            $data[AddInTestModeMessage::PAYMENT_IN_TEST_MODE] = $storedTest;
+        }
+
+        $result = $this->createClientWithLostAnswer($resolved, $resolver)->placeRequest($this->createTransfer($data));
 
         $this->assertSame(['object' => $resolved], $result);
     }

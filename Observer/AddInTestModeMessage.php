@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Observer;
 
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
@@ -87,8 +88,8 @@ class AddInTestModeMessage implements ObserverInterface
             throw new NotFoundException(__('Order was not find by order ID'));
         }
 
-        return $order->getPayment() !== null &&
-            $order->getPayment()->getAdditionalInformation(self::PAYMENT_IN_TEST_MODE) === true;
+        // The same reading as follow-up operations use: the stored environment first, then the test flag
+        return $order->getPayment() !== null && (new TransactionMode())->wasTest($order->getPayment()) === true;
     }
 
     /**

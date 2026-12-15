@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Buckaroo\Magento2\Service;
 
 use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter as SdkAdapter;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Magento\Framework\App\ObjectManager;
 use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
 use Buckaroo\Magento2\Helper\PaymentGroupTransaction;
@@ -1027,13 +1028,22 @@ class RefundGroupTransactionService
     {
         $adapter = ObjectManager::getInstance()->get(SdkAdapter::class);
         $storeId = (int)$order->getStoreId();
+        // The environment the leg refunds go to (see StoreIdDataBuilder)
+        $payment = $order->getPayment();
+        $wasTest = $payment ? (new TransactionMode())->wasTest($payment) : null;
 
         // Refunds point back to the transaction they refund; the original does not always list them
         $candidates = [];
-        foreach ($adapter->getTransactionsByInvoice($paymentMethod, $storeId, (string)$order->getIncrementId()) as $listed) {
+        $listedTransactions = $adapter->getTransactionsByInvoice(
+            $paymentMethod,
+            $storeId,
+            (string)$order->getIncrementId(),
+            $wasTest
+        );
+        foreach ($listedTransactions as $listed) {
             $candidates[$listed['key']] = true;
         }
-        $original = $adapter->getTransactionStatus($paymentMethod, $storeId, $transactionKey);
+        $original = $adapter->getTransactionStatus($paymentMethod, $storeId, $transactionKey, $wasTest);
         foreach ((array)$original->get('RelatedTransactions') as $related) {
             if (!empty($related['RelatedTransactionKey'])) {
                 $candidates[(string)$related['RelatedTransactionKey']] = true;
@@ -1043,7 +1053,7 @@ class RefundGroupTransactionService
 
         $sum = 0.0;
         foreach (array_keys($candidates) as $candidateKey) {
-            $refund = $adapter->getTransactionStatus($paymentMethod, $storeId, (string)$candidateKey);
+            $refund = $adapter->getTransactionStatus($paymentMethod, $storeId, (string)$candidateKey, $wasTest);
             if ($this->isRefundOf($refund, $transactionKey)
                 && (int)$refund->getStatusCode() === 190
                 && $this->getBuckarooTime($refund) > $since

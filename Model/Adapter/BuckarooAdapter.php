@@ -56,6 +56,13 @@ class BuckarooAdapter implements ResetAfterRequestInterface
     protected $buckaroo;
 
     /**
+     * Environment (test or live) of the client set up last, null before any request
+     *
+     * @var string|null
+     */
+    private ?string $lastClientMode = null;
+
+    /**
      * @var Encryptor
      */
     protected $encryptor;
@@ -256,6 +263,7 @@ class BuckarooAdapter implements ResetAfterRequestInterface
 
         $accountMode = $configProviderAccount->getActive($storeId);
         $clientMode = $this->getClientMode($accountMode, $storeId, $paymentMethod, $skipActiveCheck, $originalTransactionWasTest);
+        $this->lastClientMode = $clientMode;
 
         // Prefer the order billing-country culture; fall back to the order store's locale.
         $culture = $cultureOverride ?? str_replace('_', '-', $this->getStoreLocale($orderStoreId));
@@ -279,6 +287,18 @@ class BuckarooAdapter implements ResetAfterRequestInterface
             $timeouts[0] ?? $configProviderAccount->getHttpTimeout($storeId),
             $timeouts[1] ?? $configProviderAccount->getHttpConnectTimeout($storeId)
         ));
+    }
+
+    /**
+     * Whether the request sent last went to the test environment, or null when none was sent
+     *
+     * A lookup after a lost answer must search the environment the request went to.
+     *
+     * @return bool|null
+     */
+    public function lastRequestWasTest(): ?bool
+    {
+        return $this->lastClientMode === null ? null : $this->lastClientMode === Config::TEST_MODE;
     }
 
     /**
@@ -627,5 +647,6 @@ class BuckarooAdapter implements ResetAfterRequestInterface
     public function _resetState(): void
     {
         $this->buckaroo = null;
+        $this->lastClientMode = null;
     }
 }
