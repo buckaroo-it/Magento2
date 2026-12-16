@@ -38,7 +38,7 @@ class Data
     public const MODULE_CODE = 'Buckaroo_Magento2';
 
     /** Version of Module */
-    public const BUCKAROO_VERSION = '2.7.6';
+    public const BUCKAROO_VERSION = '2.7.7';
 
     /**
      * @var ProductMetadataInterface
