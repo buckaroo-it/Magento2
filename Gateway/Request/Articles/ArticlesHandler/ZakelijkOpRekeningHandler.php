@@ -21,6 +21,8 @@ namespace Buckaroo\Magento2\Gateway\Request\Articles\ArticlesHandler;
  * there is no tax). Omitting them makes BPE send vatTotal/vatAmount as null,
  * and In3 rejects with: "Order net amount is not equal to total line item net amounts".
  *
+ * VatAmount is the VAT of the whole line (unit price x quantity), not of one unit.
+ *
  * Requires buckaroo/sdk In3 Article to declare `vatAmount`.
  */
 class ZakelijkOpRekeningHandler extends CapayableIn3Handler
@@ -35,21 +37,41 @@ class ZakelijkOpRekeningHandler extends CapayableIn3Handler
         $articleUnitPrice,
         $articleVat = ''
     ): array {
-        $price = floor((float)$articleUnitPrice * 100) / 100;
+        // round first: 19.99 * 100 is 1998.9999... in floating point and would floor to 19.98
+        $price = floor(round((float)$articleUnitPrice * 100, 4)) / 100;
+        $quantity = (int)$articleQuantity;
         $vatPercentage = is_numeric($articleVat) ? (float)$articleVat : 0.0;
-        $vatAmount = 0.0;
-
-        if ($vatPercentage > 0 && $price > 0) {
-            $vatAmount = floor(($price * $vatPercentage / (100 + $vatPercentage)) * 100) / 100;
-        }
 
         return [
             'identifier' => (string)$articleId,
             'description' => $articleDescription,
-            'quantity' => (int)$articleQuantity,
+            'quantity' => $quantity,
             'price' => $price,
             'vatPercentage' => $vatPercentage,
-            'vatAmount' => $vatAmount,
+            'vatAmount' => $this->getLineVatAmount($price, $quantity, $vatPercentage),
         ];
+    }
+
+    /**
+     * VAT included in the whole line (unit price x quantity), rounded to the cent.
+     *
+     * In3 reads VatAmount as the VAT of the line, not of one unit, and checks it against
+     * VatPercentage x the line's net amount.
+     *
+     * @param float $price
+     * @param int $quantity
+     * @param float $vatPercentage
+     *
+     * @return float
+     */
+    private function getLineVatAmount(float $price, int $quantity, float $vatPercentage): float
+    {
+        if ($vatPercentage <= 0 || $price <= 0 || $quantity <= 0) {
+            return 0.0;
+        }
+
+        $lineTotal = round($price * $quantity, 2);
+
+        return round($lineTotal * $vatPercentage / (100 + $vatPercentage), 2);
     }
 }
