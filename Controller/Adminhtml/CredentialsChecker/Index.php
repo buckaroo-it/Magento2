@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -23,10 +16,12 @@ namespace Buckaroo\Magento2\Controller\Adminhtml\CredentialsChecker;
 
 use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter;
 use Buckaroo\Magento2\Model\ConfigProvider\Account;
+use Buckaroo\Magento2\Service\Config\AdminConfigScope;
 use Exception;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
 use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Controller\Result\Json;
 use Magento\Framework\Controller\ResultFactory;
 use Magento\Framework\Encryption\EncryptorInterface;
@@ -56,31 +51,39 @@ class Index extends Action implements HttpPostActionInterface
     private $encryptor;
 
     /**
-     * @var Account
-     */
-    private $configProviderAccount;
-
-    /**
      * @var BuckarooAdapter
      */
     private $client;
 
     /**
-     * @param Context            $context
-     * @param EncryptorInterface $encryptor
-     * @param Account            $configProviderAccount
-     * @param BuckarooAdapter    $client
+     * @var ScopeConfigInterface
+     */
+    private $scopeConfig;
+
+    /**
+     * @var AdminConfigScope
+     */
+    private $adminConfigScope;
+
+    /**
+     * @param Context              $context
+     * @param EncryptorInterface   $encryptor
+     * @param BuckarooAdapter      $client
+     * @param ScopeConfigInterface $scopeConfig
+     * @param AdminConfigScope     $adminConfigScope
      */
     public function __construct(
         Context $context,
         EncryptorInterface $encryptor,
-        Account $configProviderAccount,
-        BuckarooAdapter $client
+        BuckarooAdapter $client,
+        ScopeConfigInterface $scopeConfig,
+        AdminConfigScope $adminConfigScope
     ) {
         parent::__construct($context);
         $this->encryptor = $encryptor;
-        $this->configProviderAccount = $configProviderAccount;
         $this->client = $client;
+        $this->scopeConfig = $scopeConfig;
+        $this->adminConfigScope = $adminConfigScope;
     }
 
     /**
@@ -127,9 +130,12 @@ class Index extends Action implements HttpPostActionInterface
             return $credential;
         }
 
-        $storedCredential = $type === self::CREDENTIAL_SECRET_KEY
-            ? $this->configProviderAccount->getSecretKey()
-            : $this->configProviderAccount->getMerchantKey();
+        // The stored value at exactly the scope being edited, which is what the form shows
+        [$scopeType, $scopeId] = $this->adminConfigScope->getScope();
+        $path = $type === self::CREDENTIAL_SECRET_KEY
+            ? Account::XPATH_ACCOUNT_SECRET_KEY
+            : Account::XPATH_ACCOUNT_MERCHANT_KEY;
+        $storedCredential = $this->scopeConfig->getValue($path, $scopeType, $scopeId);
 
         return (string)$this->encryptor->decrypt((string)$storedCredential);
     }

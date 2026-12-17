@@ -1,20 +1,13 @@
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 /*browser:true*/
 /*global define*/
@@ -108,10 +101,11 @@ define(
                 try {
                     const response = await $.ajax({
                         url: urlBuilder.build('/buckaroo/credentialschecker/gettoken'),
-                        type: 'GET',
+                        type: 'POST',
                         headers: {
                             'X-Requested-From': 'MagentoFrontend'
-                        }
+                        },
+                        data: { form_key: checkoutCommon.getFormKey() }
                     });
                     if (response.error) {
                         this.oauthTokenError($.mage.__("An error occurred, please try another payment method or try again later."));
@@ -224,7 +218,8 @@ define(
                             cardNumber: 'cc-number-error',
                             expiryDate: 'cc-expiry-error',
                             cvc: 'cc-cvc-error'
-                        }
+                        },
+                        messages: this.getValidationMessages()
                     });
 
                     // Start the session and update the pay button state based on validation.
@@ -336,6 +331,36 @@ define(
                 } catch (error) {
                     this.paymentError($.mage.__("An error occurred while initializing the payment form. Please try again."));
                 }
+            },
+
+            /**
+             * Validation texts for the hosted fields, run through Magento's translation
+             * layer instead of using the SDK's built-in wording, so merchants can adjust
+             * them per store view (i18n CSV, theme translations or inline translation).
+             *
+             * @returns {Object}
+             */
+            getValidationMessages: function () {
+                const requiredMessage = $.mage.__('This is a required field.');
+
+                return {
+                    cardHolderName: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid cardholder name.')
+                    },
+                    cardNumber: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid card number.')
+                    },
+                    expiryDate: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid expiry date.')
+                    },
+                    cvc: {
+                        empty: requiredMessage,
+                        invalid: $.mage.__('Please enter a valid CVC code.')
+                    }
+                };
             },
 
             /**

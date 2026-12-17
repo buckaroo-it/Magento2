@@ -12,6 +12,15 @@ use Magento\Sales\Model\Order;
 
 class TransferProcessor extends DefaultProcessor
 {
+    public const BUCKAROO_APPLIED_TRANSFER_TRANSACTIONS = 'buckaroo_applied_transfer_transactions';
+
+    /**
+     * Whether invoiceShouldBeSaved() deducted the amount of this push from the order totals
+     *
+     * @var bool
+     */
+    private bool $instalmentDeducted = false;
+
     /**
      * Get the payment details (amount, description) for the push.
      *
@@ -32,14 +41,16 @@ class TransferProcessor extends DefaultProcessor
         $this->dontSaveOrderUponSuccessPush = false;
 
         if ($this->canPushInvoice()) {
-            $description = 'Payment status : <strong>' . $message . "</strong><br/>";
+            $description = __('Payment Push Status: %1', '<strong>' . __($message) . '</strong>') . '<br/>';
             if ($this->pushRequest->hasPostData('transaction_method', 'transfer')) {
-                $description .= 'Amount of ' . $this->formatCommentAmount($amount, $amountCurrency) . ' has been paid';
+                $description .= __('Amount of %1 has been paid', $this->formatCommentAmount($amount, $amountCurrency));
             }
         } else {
-            $description = 'Authorization status : <strong>' . $message . "</strong><br/>";
-            $description .= 'Total amount of ' . $this->formatCommentAmount($amount, $amountCurrency)
-                . ' has been authorized. Please create an invoice to capture the authorized amount.';
+            $description = __('Authorization status: %1', '<strong>' . __($message) . '</strong>') . '<br/>';
+            $description .= __(
+                'Total amount of %1 has been authorized. Please create an invoice to capture the authorized amount.',
+                $this->formatCommentAmount($amount, $amountCurrency)
+            );
         }
 
         return [
@@ -60,6 +71,7 @@ class TransferProcessor extends DefaultProcessor
     protected function invoiceShouldBeSaved(array &$paymentDetails): bool
     {
         $amount = $paymentDetails['amount'];
+        $this->instalmentDeducted = false;
 
         $this->logger->addDebug(sprintf(
             '[PUSH - Transfer] | [Webapi] | [%s:%s] - Update totals by amount from request | order: %s',
@@ -72,6 +84,20 @@ class TransferProcessor extends DefaultProcessor
                 'amount' => $amount,
             ], true)
         ));
+
+        if ($this->isTransactionKeyApplied()) {
+            // This payment is already part of the order totals: keep the order as it is.
+            $paymentDetails['state'] = $this->order->getState();
+            $paymentDetails['newStatus'] = (string)$this->order->getStatus();
+            $paymentDetails['description'] = (string)__(
+                'Payment Push Status: %1',
+                '<strong>' . __('already processed') . '</strong>'
+            );
+
+            return false;
+        }
+
+        $this->rememberAppliedTransactionKey();
 
         if ($this->settlesOrderWithInvoiceOnPayment((float)$amount)) {
             return true;
@@ -91,15 +117,19 @@ class TransferProcessor extends DefaultProcessor
                 $saveInvoice = false;
             }
 
+            // The pushed amount is in the order currency; the base_* totals need it in the base currency.
+            $baseAmount = $this->toBaseCurrencyAmount((float)$amount);
+
+            $this->instalmentDeducted = true;
             $this->order->setTotalDue($this->order->getTotalDue() - $amount);
-            $this->order->setBaseTotalDue($this->order->getBaseTotalDue() - $amount);
+            $this->order->setBaseTotalDue($this->order->getBaseTotalDue() - $baseAmount);
 
             $totalPaid = $this->order->getTotalPaid() + $amount;
             $this->order->setTotalPaid(
                 $totalPaid > $this->order->getGrandTotal() ? $this->order->getGrandTotal() : $totalPaid
             );
 
-            $baseTotalPaid = $this->order->getBaseTotalPaid() + $amount;
+            $baseTotalPaid = $this->order->getBaseTotalPaid() + $baseAmount;
             $this->order->setBaseTotalPaid(
                 $baseTotalPaid > $this->order->getBaseGrandTotal() ?
                     $this->order->getBaseGrandTotal() : $baseTotalPaid
@@ -109,6 +139,89 @@ class TransferProcessor extends DefaultProcessor
         }
 
         return $saveInvoice;
+    }
+
+    /**
+     * Leave the settlement check to the instalment handling once it has matched this payment
+     *
+     * When invoiceShouldBeSaved() deducted this instalment from the order totals, the remaining total due no
+     * longer includes it; comparing the instalment with it again would hold a paid order. A single payment
+     * that was not deducted is checked like any other.
+     *
+     * @return bool
+     */
+    protected function checksSettlementOnShipment(): bool
+    {
+        return !$this->instalmentDeducted && parent::checksSettlementOnShipment();
+    }
+
+    /**
+     * Do not keep the transaction key as applied when the invoice for this payment could not be created.
+     *
+     * @return bool
+     */
+    protected function saveInvoice(): bool
+    {
+        $saved = parent::saveInvoice();
+        if (!$saved) {
+            $this->forgetAppliedTransactionKey();
+        }
+
+        return $saved;
+    }
+
+    /**
+     * Whether the transaction key of this push was already added to the order totals.
+     *
+     * @return bool
+     */
+    private function isTransactionKeyApplied(): bool
+    {
+        $key = (string)$this->pushRequest->getTransactions();
+
+        return $key !== '' && in_array($key, $this->getAppliedTransactionKeys(), true);
+    }
+
+    /**
+     * Store the transaction key of this push, saved together with the updated order totals.
+     *
+     * @return void
+     * @throws LocalizedException
+     */
+    private function rememberAppliedTransactionKey(): void
+    {
+        $key = (string)$this->pushRequest->getTransactions();
+        if ($key === '') {
+            return;
+        }
+
+        $keys = $this->getAppliedTransactionKeys();
+        $keys[] = $key;
+        $this->payment->setAdditionalInformation(self::BUCKAROO_APPLIED_TRANSFER_TRANSACTIONS, $keys);
+    }
+
+    /**
+     * Remove the transaction key of this push from the applied keys.
+     *
+     * @return void
+     */
+    private function forgetAppliedTransactionKey(): void
+    {
+        $key = (string)$this->pushRequest->getTransactions();
+        $keys = array_values(array_diff($this->getAppliedTransactionKeys(), [$key]));
+        $this->payment->setAdditionalInformation(self::BUCKAROO_APPLIED_TRANSFER_TRANSACTIONS, $keys);
+    }
+
+    /**
+     * Transaction keys already added to the order totals.
+     *
+     * @return string[]
+     */
+    private function getAppliedTransactionKeys(): array
+    {
+        $keys = $this->payment->getAdditionalInformation(self::BUCKAROO_APPLIED_TRANSFER_TRANSACTIONS);
+
+        return is_array($keys) ? $keys : [];
     }
 
     /**

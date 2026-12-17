@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Model\ConfigProvider\Method;
@@ -267,13 +260,21 @@ abstract class AbstractConfigProvider extends BaseAbstractConfigProvider impleme
      */
     public function getSpecificCountry($store = null)
     {
-        $configuredSpecificCountry = trim((string)$this->getConfigFromXpath(static::SPECIFIC_COUNTRY, $store));
+        $configuredSpecificCountry = trim((string)$this->getMethodConfigValue(static::SPECIFIC_COUNTRY, $store));
 
-        //if the country config is null in the store get the config value from the global('default') settings
-        if (empty($configuredSpecificCountry)) {
-            $configuredSpecificCountry = $this->scopeConfig->getValue(
-                static::SPECIFIC_COUNTRY
-            );
+        // Only rescue an empty list from the default scope when this scope actually restricts
+        // countries. Doing it unconditionally overrode a merchant who had deliberately cleared the
+        // list for a website or store view: the global restriction silently stayed in force and
+        // the method vanished from that store's checkout with no error and no log line.
+        if ($configuredSpecificCountry === '' && $this->getAllowSpecific($store)) {
+            // The default scope explicitly, not the ambient store view
+            $configuredSpecificCountry = '';
+            if (static::CODE !== null && $this->pathPattern !== null) {
+                $configuredSpecificCountry = trim((string)$this->scopeConfig->getValue(
+                    sprintf($this->pathPattern, static::CODE, static::SPECIFIC_COUNTRY),
+                    ScopeConfigInterface::SCOPE_TYPE_DEFAULT
+                ));
+            }
         }
 
         if (empty($configuredSpecificCountry)) {
@@ -292,7 +293,7 @@ abstract class AbstractConfigProvider extends BaseAbstractConfigProvider impleme
      */
     public function getAllowSpecific($store = null)
     {
-        return $this->getConfigFromXpath(static::ALLOW_SPECIFIC, $store);
+        return $this->getMethodConfigValue(static::ALLOW_SPECIFIC, $store);
     }
 
     /**

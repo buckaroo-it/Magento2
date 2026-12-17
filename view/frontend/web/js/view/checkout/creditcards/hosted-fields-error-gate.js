@@ -1,20 +1,13 @@
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 (function (root, factory) {
@@ -38,6 +31,14 @@
      * ever waits this long when a message is about to appear anyway.
      */
     var RENDER_DEBOUNCE_MS = 250;
+
+    /**
+     * A blank field is reported as an Empty event and, in the same burst, an Invalid
+     * event carrying the SDK's "required" text. Focusing a blank field also sends a
+     * lone Empty, and the first keystroke after it sends a genuine Invalid, so only an
+     * Invalid arriving this soon after the Empty counts as "required".
+     */
+    var EMPTY_INVALID_PAIR_MS = 100;
 
     var TARGET_CARD_HOLDER_NAME = 'CardHolderName';
     var TARGET_CARD_NUMBER = 'CardNumber';
@@ -93,16 +94,25 @@
      * @param {Object} options
      * @param {Object} options.errorElementIds Element ids keyed by field name:
      *                                         cardHolderName, cardNumber, expiryDate, cvc
+     * @param {Object} [options.messages]      Optional texts keyed by field name, each
+     *                                         { empty: String, invalid: String }. They
+     *                                         replace the SDK's own (pre-localized) text so
+     *                                         the shop can translate them; a missing text
+     *                                         falls back to what the SDK reports.
      * @returns {Object}
      */
     function createErrorGate(options) {
         var errorElementIds = (options || {}).errorElementIds || {};
+        var messages = (options || {}).messages || {};
         var targetTypes = resolveTargetTypes();
 
         /** Maps an SDK target type onto our field name. */
         var fieldNamesByTarget = {};
         var states = {};
         var timers = {};
+
+        /** When each field last reported Empty, to recognise its paired Invalid. */
+        var emptyReportedAt = {};
 
         /**
          * "This field is required" is only fair once the shopper tries to pay. While
@@ -119,7 +129,37 @@
         Object.keys(errorElementIds).forEach(function (fieldName) {
             states[fieldName] = EMPTY_FIELD_STATE;
             timers[fieldName] = null;
+            emptyReportedAt[fieldName] = null;
         });
+
+        /**
+         * Pick the text to show for a field: the shop's own message when configured,
+         * otherwise the one the SDK sent along with the event.
+         *
+         * @param {String} fieldName
+         * @param {String} kind 'empty' or 'invalid'
+         * @param {*} sdkMessage
+         * @returns {String}
+         */
+        function resolveMessage(fieldName, kind, sdkMessage) {
+            var configured = messages[fieldName] ? messages[fieldName][kind] : null;
+
+            if (typeof configured === 'string' && configured !== '') {
+                return configured;
+            }
+
+            return sdkMessage || '';
+        }
+
+        /**
+         * @param {String} fieldName
+         * @returns {Boolean} Whether an Invalid arriving now belongs to an Empty.
+         */
+        function isPairedWithEmpty(fieldName) {
+            var reportedAt = emptyReportedAt[fieldName];
+
+            return reportedAt !== null && Date.now() - reportedAt <= EMPTY_INVALID_PAIR_MS;
+        }
 
         function cancelPendingRender(fieldName) {
             if (timers[fieldName] !== null) {
@@ -203,6 +243,7 @@
                         break;
 
                     case EVENT_VALID:
+                        emptyReportedAt[fieldName] = null;
                         applyAndRender(fieldName, {
                             isValid: true,
                             isEmpty: false,
@@ -214,17 +255,23 @@
                         applyAndRenderDebounced(fieldName, {
                             isValid: false,
                             isEmpty: false,
-                            message: event.data || ''
+                            message: resolveMessage(
+                                fieldName,
+                                isPairedWithEmpty(fieldName) ? 'empty' : 'invalid',
+                                event.data
+                            )
                         });
+                        emptyReportedAt[fieldName] = null;
                         break;
 
                     case EVENT_EMPTY:
+                        emptyReportedAt[fieldName] = Date.now();
                         // Keep the message for the place order attempt, but stay quiet
                         // about a field the shopper simply has not reached yet.
                         applyAndRenderDebounced(fieldName, {
                             isValid: false,
                             isEmpty: true,
-                            message: event.data || ''
+                            message: resolveMessage(fieldName, 'empty', event.data)
                         });
                         break;
 
@@ -254,6 +301,7 @@
                 Object.keys(states).forEach(function (fieldName) {
                     cancelPendingRender(fieldName);
                     states[fieldName] = EMPTY_FIELD_STATE;
+                    emptyReportedAt[fieldName] = null;
                     writeMessage(errorElementIds[fieldName], '');
                 });
             }

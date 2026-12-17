@@ -3,7 +3,11 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Test\Unit\Model\Push;
 
+use Buckaroo\Magento2\Api\Data\PushRequestInterface;
+use Buckaroo\Magento2\Model\Ideal\FastCheckoutOrderUpdate;
+use Buckaroo\Magento2\Model\Push\DefaultProcessor;
 use Buckaroo\Magento2\Model\Push\IdealPushProcessor;
+use Magento\Sales\Model\Order;
 
 class IdealPushProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
 {
@@ -82,5 +86,40 @@ class IdealPushProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
             $lockPrefix->getDeclaringClass()->getName(),
             'IdealPushProcessor must declare its own lock prefix so iDEAL pushes are locked separately'
         );
+    }
+
+    public function testFastCheckoutDetailsAreAppliedBeforeThePaymentAndTheEmails(): void
+    {
+        $calls = [];
+        $order = $this->getFakeMock(Order::class)->getMock();
+        $request = $this->createMock(PushRequestInterface::class);
+
+        $orderUpdate = $this->createMock(FastCheckoutOrderUpdate::class);
+        $orderUpdate->expects($this->once())
+            ->method('apply')
+            ->with($order, $request)
+            ->willReturnCallback(static function () use (&$calls) {
+                $calls[] = 'apply';
+                return true;
+            });
+
+        $processor = $this->getMockBuilder(IdealPushProcessor::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['applySucceededPush', 'sendOrderEmail'])
+            ->getMock();
+        $processor->method('applySucceededPush')->willReturnCallback(static function () use (&$calls) {
+            $calls[] = 'payment';
+            return true;
+        });
+        $processor->method('sendOrderEmail')->willReturnCallback(static function () use (&$calls) {
+            $calls[] = 'email';
+        });
+
+        (new \ReflectionProperty(IdealPushProcessor::class, 'fastCheckoutOrderUpdate'))->setValue($processor, $orderUpdate);
+        (new \ReflectionProperty(DefaultProcessor::class, 'order'))->setValue($processor, $order);
+        (new \ReflectionProperty(DefaultProcessor::class, 'pushRequest'))->setValue($processor, $request);
+
+        $this->assertTrue($processor->processSucceededPush('processing', 'Paid'));
+        $this->assertSame(['apply', 'payment', 'email'], $calls);
     }
 }

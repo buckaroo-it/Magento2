@@ -1,45 +1,39 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Gateway\Request\BasicParameter;
 
-use Magento\Framework\UrlInterface;
+use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
+use Buckaroo\Magento2\Service\Store\PushUrlBuilder;
 use Magento\Payment\Gateway\Request\BuilderInterface;
 
 class PushUrlDataBuilder implements BuilderInterface
 {
     /**
-     * @var UrlInterface
+     * @var PushUrlBuilder
      */
-    protected $urlBuilder;
+    protected $pushUrlBuilder;
 
     /**
      * TransactionBuilder constructor.
      *
-     * @param UrlInterface $urlBuilder
+     * @param PushUrlBuilder $pushUrlBuilder
      */
     public function __construct(
-        UrlInterface $urlBuilder
+        PushUrlBuilder $pushUrlBuilder
     ) {
-        $this->urlBuilder = $urlBuilder;
+        $this->pushUrlBuilder = $pushUrlBuilder;
     }
 
     /**
@@ -49,9 +43,13 @@ class PushUrlDataBuilder implements BuilderInterface
      */
     public function build(array $buildSubject): array
     {
+        $pushUrl = $this->pushUrlBuilder->getPushUrl(
+            SubjectReader::readPayment($buildSubject)->getOrder()->getStoreId()
+        );
+
         return [
-            'pushURL' => $this->urlBuilder->getDirectUrl('rest/V1/buckaroo/push'),
-            'pushURLFailure' => $this->urlBuilder->getDirectUrl('rest/V1/buckaroo/push')
+            'pushURL' => $pushUrl,
+            'pushURLFailure' => $pushUrl
         ];
     }
 }

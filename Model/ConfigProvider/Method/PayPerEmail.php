@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -134,27 +127,30 @@ class PayPerEmail extends AbstractConfigProvider implements Cm3ConfigProviderInt
     /**
      * Cancel PPE link after the order is cancel in Magento
      *
+     * @param null|int|string $store Pass the order's store: cancels run in admin, cron and push
+     *
      * @return mixed
      */
-    public function getCancelPpe()
+    public function getCancelPpe($store = null)
     {
-        return $this->getMethodConfigValue(self::XPATH_PAYPEREMAIL_CANCEL_PPE);
+        return $this->getMethodConfigValue(self::XPATH_PAYPEREMAIL_CANCEL_PPE, $store);
     }
 
     /**
      * Check if PayPerEmail is visible for specific area code
      *
-     * @param string $areaCode
+     * @param string          $areaCode
+     * @param null|int|string $store
      *
      * @return bool
      */
-    public function isVisibleForAreaCode(string $areaCode): bool
+    public function isVisibleForAreaCode(string $areaCode, $store = null): bool
     {
-        if (null === $this->getVisibleFrontBack()) {
+        $visibleFrontBack = $this->getVisibleFrontBack($store);
+        if (null === $visibleFrontBack) {
             return false;
         }
 
-        $visibleFrontBack = $this->getVisibleFrontBack();
         $forFrontend = ($visibleFrontBack === 'frontend' || $visibleFrontBack === 'both');
         $forBackend  = ($visibleFrontBack === 'backend' || $visibleFrontBack === 'both');
 

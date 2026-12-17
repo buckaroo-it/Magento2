@@ -62,10 +62,10 @@ class BuckarooFeeTest extends BaseTest
         $this->assertEquals(12.1, $invoice->getBaseBuckarooFeeInclTax());
     }
 
-    public function testCollectDoesNotDoubleTaxWhenFeeTaxExceedsInvoiceTotal(): void
+    public function testCollectAddsFullFeeTaxWhenItExceedsInvoiceTotal(): void
     {
-        // Remaining fee tax (10.00) >= invoice base grand total (8.00): the invoice
-        // grand total is consumed, but the existing invoice tax must NOT be doubled
+        // Remaining fee tax (10.00) >= invoice base grand total (8.00): the fee tax is
+        // still added in full instead of zeroing the invoice
         $invoice = $this->createInvoice(
             [
                 'buckaroo_fee_tax_amount'                => 10.0,
@@ -87,13 +87,14 @@ class BuckarooFeeTest extends BaseTest
 
         $this->getInstance()->collect($invoice);
 
-        $this->assertEquals(0.0, $invoice->getGrandTotal());
-        $this->assertEquals(0.0, $invoice->getBaseGrandTotal());
-        $this->assertEquals(5.0, $invoice->getTaxAmount(), 'invoice tax must not be doubled');
-        $this->assertEquals(5.0, $invoice->getBaseTaxAmount(), 'invoice base tax must not be doubled');
-        // The fee tax recorded on this invoice is clamped to the invoice's own tax
-        $this->assertEquals(5.0, $invoice->getBuckarooFeeTaxAmount());
-        $this->assertEquals(5.0, $invoice->getBuckarooFeeBaseTaxAmount());
+        $this->assertEquals(18.0, $invoice->getGrandTotal());
+        $this->assertEquals(18.0, $invoice->getBaseGrandTotal());
+        $this->assertEquals(15.0, $invoice->getTaxAmount());
+        $this->assertEquals(15.0, $invoice->getBaseTaxAmount());
+        $this->assertEquals(10.0, $invoice->getBuckarooFeeTaxAmount());
+        $this->assertEquals(10.0, $invoice->getBuckarooFeeBaseTaxAmount());
+        $this->assertEquals(12.1, $invoice->getBuckarooFeeInclTax());
+        $this->assertEquals(12.1, $invoice->getBaseBuckarooFeeInclTax());
     }
 
     public function testCollectLeavesInvoiceUntouchedWithoutFeeTax(): void

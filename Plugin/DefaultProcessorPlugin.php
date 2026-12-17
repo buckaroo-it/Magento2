@@ -1,26 +1,20 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Plugin;
 
+use Buckaroo\Magento2\Helper\StoreId;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\Creditcard;
 use Buckaroo\Magento2\Model\Method\BuckarooAdapter;
 use Buckaroo\Magento2\Model\Push\DefaultProcessor;
@@ -93,10 +87,8 @@ class DefaultProcessorPlugin
         $authenticationFunction = 'getService' . ucfirst($card) . 'Authentication';
         $enrolledFunction = 'getService' . ucfirst($card) . 'Enrolled';
 
-        if (!\is_object($pushRequest)
-            || !\method_exists($pushRequest, $authenticationFunction)
-            || !\method_exists($pushRequest, $enrolledFunction)
-        ) {
+        // The push request answers these through its magic __call(), so method_exists() is always false for them
+        if (!\is_object($pushRequest)) {
             return $result;
         }
 
@@ -109,22 +101,30 @@ class DefaultProcessorPlugin
         $authentication = $pushRequest->$authenticationFunction();
 
         if ($authentication == 'U' || $authentication == 'N') {
+            // Unsecure-hold is configurable per store view and this runs inside the push, which
+            // does not sit in the order's store.
+            $storeId = StoreId::normalize($order->getStoreId());
+
             switch ($card) {
                 case 'maestro':
-                    $putOrderOnHold = (bool)$this->configProviderCreditcard->getMaestroUnsecureHold();
+                    $putOrderOnHold = (bool)$this->configProviderCreditcard->getMaestroUnsecureHold($storeId);
                     break;
                 case 'visa':
-                    $putOrderOnHold = (bool)$this->configProviderCreditcard->getVisaUnsecureHold();
+                    $putOrderOnHold = (bool)$this->configProviderCreditcard->getVisaUnsecureHold($storeId);
                     break;
                 case 'mastercard':
-                    $putOrderOnHold = (bool)$this->configProviderCreditcard->getMastercardUnsecureHold();
+                    $putOrderOnHold = (bool)$this->configProviderCreditcard->getMastercardUnsecureHold($storeId);
+                    break;
+                case 'dankort':
+                    $putOrderOnHold = (bool)$this->configProviderCreditcard->getDankortUnsecureHold($storeId);
                     break;
                 default:
                     $putOrderOnHold = false;
                     break;
             }
 
-            if ($putOrderOnHold) {
+            // Magento refuses hold() for complete, closed, canceled, payment review or already held orders
+            if ($putOrderOnHold && $order->canHold()) {
                 $order
                     ->hold()
                     ->addCommentToStatusHistory(

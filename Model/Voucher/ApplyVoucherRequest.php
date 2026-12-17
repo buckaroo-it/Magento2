@@ -1,25 +1,20 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Model\Voucher;
 
+use Buckaroo\Magento2\Helper\StoreId;
+use Buckaroo\Magento2\Service\Store\PushUrlBuilder;
 use Buckaroo\Magento2\Exception;
 use Buckaroo\Magento2\Gateway\Http\SDKTransferFactory;
 use Buckaroo\Magento2\Helper\PaymentGroupTransaction;
@@ -42,8 +37,12 @@ use Magento\Quote\Api\Data\CartInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
+use Buckaroo\Magento2\Model\ConfigProvider\Method\Voucher as VoucherConfig;
 
 /**
+ * @deprecated Vouchers are sent by \Buckaroo\Magento2\Model\PartialPayment\ApplyService. Kept so code
+ *             that still injects this class keeps working; it is no longer used by the module.
+ * @see \Buckaroo\Magento2\Model\PartialPayment\ApplyService
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
 class ApplyVoucherRequest implements ApplyVoucherRequestInterface
@@ -54,9 +53,14 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
     private $idinVerificationGuard;
 
     /**
-     * @var StoreInterface
+     * @var StoreManagerInterface
      */
-    protected $store;
+    protected $storeManager;
+
+    /**
+     * @var PushUrlBuilder
+     */
+    protected $pushUrlBuilder;
 
     /**
      * @var Account
@@ -124,6 +128,7 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
      * @param RequestInterface $httpRequest
      * @param PaymentGroupTransaction $groupTransaction
      * @param CartRepositoryInterface $cartRepository
+     * @param PushUrlBuilder $pushUrlBuilder
      * @param VerificationGuard|null $idinVerificationGuard
      * @throws NoSuchEntityException
      * @SuppressWarnings(PHPMD.ExcessiveParameterList)
@@ -139,15 +144,17 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
         RequestInterface $httpRequest,
         PaymentGroupTransaction $groupTransaction,
         CartRepositoryInterface $cartRepository,
+        PushUrlBuilder $pushUrlBuilder,
         ?VerificationGuard $idinVerificationGuard = null
     ) {
+        $this->pushUrlBuilder = $pushUrlBuilder;
         $this->cartRepository = $cartRepository;
         $this->idinVerificationGuard = $idinVerificationGuard;
         $this->scopeConfig = $scopeConfig;
         $this->configProviderAccount = $configProviderAccount;
         $this->urlBuilder = $urlBuilder;
         $this->formKey = $formKey;
-        $this->store = $storeManager->getStore();
+        $this->storeManager = $storeManager;
         $this->transferFactory = $transferFactory;
         $this->clientInterface = $clientInterface;
         $this->httpRequest = $httpRequest;
@@ -199,9 +206,9 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
         $incrementId = $this->getIncrementId();
         $originalTransactionKey = $this->groupTransaction->getGroupTransactionOriginalTransactionKey($incrementId);
 
-        $ip = $this->getIp($this->store);
+        $ip = $this->getIp($this->getStoreId());
         $body = [
-            "payment_method"  => "buckaroovoucher",
+            "payment_method"  => VoucherConfig::SERVICE_CODE,
             "currency"        => $this->getCurrency(),
             'amountDebit'     => $this->getAmount(),
             "invoice"         => $incrementId,
@@ -210,7 +217,7 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
             "returnURLCancel" => $this->getReturnUrl(),
             "returnURLError"  => $this->getReturnUrl(),
             "returnURLReject" => $this->getReturnUrl(),
-            "pushURL"         => $this->urlBuilder->getDirectUrl('rest/V1/buckaroo/push'),
+            "pushURL"         => $this->pushUrlBuilder->getPushUrl($this->getStoreId()),
             'clientIP'        => [
                 'address' => $ip !== false ? $ip : 'unknown',
                 'type'    => strpos($ip, ':') === false ? '0' : '1',
@@ -219,6 +226,11 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
         ];
         if ($originalTransactionKey !== null) {
             $body['originalTransactionKey'] = $originalTransactionKey;
+        }
+        // Credentials and live/test mode of the quote's store, as the giftcard request does
+        $storeId = $this->getStoreId();
+        if ($storeId !== null) {
+            $body['orderStoreId'] = $storeId;
         }
         return $body;
     }
@@ -278,7 +290,7 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
     }
 
     /**
-     * Get Currency for giftcard
+     * Get the currency of the amount sent: the quote currency, since getAmount() is the grand total
      *
      * @return string|null
      */
@@ -286,7 +298,7 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
     {
         $currency = $this->quote->getCurrency();
         if ($currency !== null) {
-            return $currency->getBaseCurrencyCode();
+            return $currency->getQuoteCurrencyCode();
         }
 
         return null;
@@ -315,7 +327,7 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
     {
         return $this->urlBuilder->getRouteUrl(
             'buckaroo/redirect/process',
-            ['_scope' => $this->store->getId()]
+            ['_scope' => $this->getStoreId()]
         ) . '?form_key=' . $this->formKey->getFormKey();
     }
 
@@ -343,6 +355,27 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
     {
         $this->quote = $quote;
         return $this;
+    }
+
+    /**
+     * Get the id of the store the request has to be scoped to.
+     *
+     * The quote's store is authoritative: the ip_header setting and the return-URL scope both have
+     * to match the store view the cart lives in, and this class is reachable from the REST API
+     * where the ambient store is the default store view rather than the shopper's.
+     *
+     * @return int|null
+     * @throws NoSuchEntityException
+     */
+    protected function getStoreId(): ?int
+    {
+        $quoteStoreId = $this->quote !== null ? StoreId::normalize($this->quote->getStoreId()) : null;
+
+        if ($quoteStoreId !== null) {
+            return $quoteStoreId;
+        }
+
+        return StoreId::normalize($this->storeManager->getStore());
     }
 
     /**

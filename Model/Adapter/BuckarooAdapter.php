@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -35,24 +28,39 @@ use Buckaroo\Magento2\Model\Config\Source\Enablemode;
 use Buckaroo\Magento2\Model\ConfigProvider\Account;
 use Buckaroo\Magento2\Model\ConfigProvider\Factory as ConfigProviderFactory;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\AbstractConfigProvider;
+use Buckaroo\Magento2\Model\PaymentMethodCodeResolver;
 use Buckaroo\Magento2\Service\Software\Data;
 use Buckaroo\Magento2\Service\TransactionOperationValidator;
 use Buckaroo\PaymentMethods\CreditManagement\CreditManagement;
+use Buckaroo\Transaction\Client as SdkTransactionClient;
+use Buckaroo\Transaction\Request\Request as SdkRequest;
+use Buckaroo\Transaction\Response\Response as SdkResponse;
 use Buckaroo\Transaction\Response\TransactionResponse;
 use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\Encryption\Encryptor;
 use Magento\Framework\Locale\Resolver;
 use Magento\Store\Model\StoreManagerInterface;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
-class BuckarooAdapter
+class BuckarooAdapter implements ResetAfterRequestInterface
 {
+    /** Total and connect timeout (seconds) for status lookups after a lost answer */
+    private const LOOKUP_TIMEOUTS = [6, 3];
+
     /**
      * @var BuckarooClient
      */
     protected $buckaroo;
+
+    /**
+     * Environment (test or live) of the client set up last, null before any request
+     *
+     * @var string|null
+     */
+    private ?string $lastClientMode = null;
 
     /**
      * @var Encryptor
@@ -95,6 +103,11 @@ class BuckarooAdapter
     private $transactionOperationValidator;
 
     /**
+     * @var PaymentMethodCodeResolver
+     */
+    private $paymentMethodCodeResolver;
+
+    /**
      * @param ConfigProviderFactory         $configProviderFactory
      * @param Encryptor                     $encryptor
      * @param BuckarooLoggerInterface       $logger
@@ -102,6 +115,7 @@ class BuckarooAdapter
      * @param Resolver                      $localeResolver
      * @param StoreManagerInterface         $storeManager
      * @param TransactionOperationValidator $transactionOperationValidator
+     * @param PaymentMethodCodeResolver     $paymentMethodCodeResolver
      * @param array|null                    $mapPaymentMethods
      */
     public function __construct(
@@ -112,6 +126,7 @@ class BuckarooAdapter
         Resolver $localeResolver,
         StoreManagerInterface $storeManager,
         TransactionOperationValidator $transactionOperationValidator,
+        PaymentMethodCodeResolver $paymentMethodCodeResolver,
         ?array $mapPaymentMethods = null
     ) {
         $this->mapPaymentMethods = $mapPaymentMethods;
@@ -122,20 +137,23 @@ class BuckarooAdapter
         $this->localeResolver = $localeResolver;
         $this->storeManager = $storeManager;
         $this->transactionOperationValidator = $transactionOperationValidator;
+        $this->paymentMethodCodeResolver = $paymentMethodCodeResolver;
     }
 
     /**
      * Execute request using Buckaroo SDK
      *
-     * @param string $action
-     * @param string $method
-     * @param array  $data
+     * @param string      $action
+     * @param string      $method    Payment method the account, mode and store settings are read for
+     * @param array       $data
+     * @param string|null $sdkMethod SDK payment method to send the request with, when the method's own one
+     *                               lacks the action; defaults to the SDK method mapped to $method
      *
      * @throws \Throwable
      *
      * @return TransactionResponse
      */
-    public function execute(string $action, string $method, array $data): TransactionResponse
+    public function execute(string $action, string $method, array $data, ?string $sdkMethod = null): TransactionResponse
     {
         $orderStoreId = null;
 
@@ -175,7 +193,7 @@ class BuckarooAdapter
         }
 
         $this->setClientSdk($method, $orderStoreId, $skipActiveCheck, $originalTransactionWasTest, $cultureOverride);
-        $payment = $this->buckaroo->method($this->getMethodName($method));
+        $payment = $this->buckaroo->method($sdkMethod ?? $this->getMethodName($method));
 
         try {
             if ($this->isCreditManagementOfType($data, BuilderComposite::TYPE_ORDER)) {
@@ -216,6 +234,7 @@ class BuckarooAdapter
      * @param bool        $skipActiveCheck
      * @param bool|null   $originalTransactionWasTest  Whether original transaction was in test mode
      * @param string|null $cultureOverride             Culture code derived from the order billing country
+     * @param array|null  $timeouts                    [total, connect] in seconds, instead of the configured ones
      * @throws \Exception
      * @return void
      */
@@ -224,7 +243,8 @@ class BuckarooAdapter
         ?int $orderStoreId = null,
         bool $skipActiveCheck = false,
         ?bool $originalTransactionWasTest = null,
-        ?string $cultureOverride = null
+        ?string $cultureOverride = null,
+        ?array $timeouts = null
     ): void {
         /** @var Account $configProviderAccount */
         $configProviderAccount = $this->configProviderFactory->get('account');
@@ -243,9 +263,10 @@ class BuckarooAdapter
 
         $accountMode = $configProviderAccount->getActive($storeId);
         $clientMode = $this->getClientMode($accountMode, $storeId, $paymentMethod, $skipActiveCheck, $originalTransactionWasTest);
+        $this->lastClientMode = $clientMode;
 
-        // Prefer the order billing-country culture; fall back to the store/customer locale.
-        $culture = $cultureOverride ?? str_replace('_', '-', $this->localeResolver->getLocale());
+        // Prefer the order billing-country culture; fall back to the order store's locale.
+        $culture = $cultureOverride ?? str_replace('_', '-', $this->getStoreLocale($orderStoreId));
 
         $this->buckaroo = new BuckarooClient(new DefaultConfig(
             $this->encryptor->decrypt($configProviderAccount->getMerchantKey($storeId)),
@@ -261,10 +282,103 @@ class BuckarooAdapter
             'Magento2',
             Data::BUCKAROO_VERSION,
             $culture,
-            null, // Disable SDK logging - SDK's BuckarooException handles null gracefully in log() method
-            null, // timeout
-            null  // connectTimeout
+            null, // channel
+            null, // logger: the SDK falls back to its own DefaultLogger
+            $timeouts[0] ?? $configProviderAccount->getHttpTimeout($storeId),
+            $timeouts[1] ?? $configProviderAccount->getHttpConnectTimeout($storeId)
         ));
+    }
+
+    /**
+     * Whether the request sent last went to the test environment, or null when none was sent
+     *
+     * A lookup after a lost answer must search the environment the request went to.
+     *
+     * @return bool|null
+     */
+    public function lastRequestWasTest(): ?bool
+    {
+        return $this->lastClientMode === null ? null : $this->lastClientMode === Config::TEST_MODE;
+    }
+
+    /**
+     * Every transaction Buckaroo has for an invoice number: [['key' => ..., 'status' => int], ...]
+     *
+     * Used after a request whose answer was lost, so it runs with short timeouts.
+     *
+     * @param string    $method
+     * @param int|null  $orderStoreId
+     * @param string    $invoice
+     * @param bool|null $originalTransactionWasTest
+     *
+     * @throws \Throwable
+     *
+     * @return array
+     */
+    public function getTransactionsByInvoice(
+        string $method,
+        ?int $orderStoreId,
+        string $invoice,
+        ?bool $originalTransactionWasTest = null
+    ): array {
+        $this->setClientSdk($method, $orderStoreId, true, $originalTransactionWasTest, null, self::LOOKUP_TIMEOUTS);
+
+        $client = new class($this->buckaroo->client()->config()) extends SdkTransactionClient {
+            /**
+             * Transactions of the invoices in the request
+             *
+             * @param SdkRequest $request
+             *
+             * @return SdkResponse
+             */
+            public function statuses(SdkRequest $request): SdkResponse
+            {
+                return $this->call(
+                    'POST',
+                    SdkResponse::class,
+                    $request,
+                    $this->getEndpoint('json/Transaction/Statuses')
+                );
+            }
+        };
+
+        $request = new SdkRequest();
+        $request['Transactions'] = [['Invoice' => $invoice]];
+
+        $transactions = [];
+        foreach ((array)($client->statuses($request)->toArray()['Transactions'] ?? []) as $transaction) {
+            if (!empty($transaction['Key'])) {
+                $transactions[] = [
+                    'key'    => (string)$transaction['Key'],
+                    'status' => (int)($transaction['Status']['Code']['Code'] ?? 0),
+                ];
+            }
+        }
+
+        return $transactions;
+    }
+
+    /**
+     * Full status of one transaction, shaped like the answer to the request that created it
+     *
+     * @param string    $method
+     * @param int|null  $orderStoreId
+     * @param string    $transactionKey
+     * @param bool|null $originalTransactionWasTest
+     *
+     * @throws \Throwable
+     *
+     * @return TransactionResponse
+     */
+    public function getTransactionStatus(
+        string $method,
+        ?int $orderStoreId,
+        string $transactionKey,
+        ?bool $originalTransactionWasTest = null
+    ): TransactionResponse {
+        $this->setClientSdk($method, $orderStoreId, true, $originalTransactionWasTest, null, self::LOOKUP_TIMEOUTS);
+
+        return $this->buckaroo->transaction($transactionKey)->status();
     }
 
     /**
@@ -302,6 +416,25 @@ class BuckarooAdapter
     }
 
     /**
+     * Locale of the order's store, or the current one when the request names no store
+     *
+     * @param int|null $orderStoreId
+     *
+     * @return string
+     */
+    private function getStoreLocale(?int $orderStoreId): string
+    {
+        if ($orderStoreId === null) {
+            return (string)$this->localeResolver->getLocale();
+        }
+
+        $locale = $this->localeResolver->emulate($orderStoreId);
+        $this->localeResolver->revert();
+
+        return (string)($locale ?: $this->localeResolver->getLocale());
+    }
+
+    /**
      * Get client mode base on account mode and payment method mode
      *
      * @param int|string $accountMode
@@ -322,62 +455,78 @@ class BuckarooAdapter
         bool $skipActiveCheck = false,
         ?bool $originalTransactionWasTest = null
     ): string {
-        $clientMode = Config::TEST_MODE;
-
         if ($accountMode == 0) {
             throw new Exception(__('The Buckaroo Module is OFF'));
         }
 
-        if ($accountMode == 1) {
-            $clientMode = Config::LIVE_MODE;
+        $clientMode = Config::LIVE_MODE;
 
-            // For post-transaction operations, use stored transaction mode if available
-            if ($skipActiveCheck && $originalTransactionWasTest !== null) {
-                $clientMode = $originalTransactionWasTest ? Config::TEST_MODE : Config::LIVE_MODE;
+        // For post-transaction operations, use stored transaction mode if available
+        if ($skipActiveCheck && $originalTransactionWasTest !== null) {
+            $clientMode = $originalTransactionWasTest ? Config::TEST_MODE : Config::LIVE_MODE;
 
-                $this->logger->addDebug(sprintf(
-                    '[SDK] | [Adapter] | [%s:%s] - Post-transaction operation: Using stored transaction mode "%s" for %s in store ID: %s',
+            $this->logger->addDebug(sprintf(
+                '[SDK] | [Adapter] | [%s:%s] - Post-transaction operation: Using stored transaction mode "%s" for %s in store ID: %s',
+                __METHOD__,
+                __LINE__,
+                $clientMode,
+                $paymentMethod,
+                $storeId
+            ));
+
+            return $clientMode;
+        }
+
+        if ($paymentMethod) {
+            /** @var  AbstractConfigProvider $configProviderPaymentMethod */
+            $configProviderPaymentMethod = $this->configProviderFactory->get(
+                $this->resolveConfigProviderType($paymentMethod)
+            );
+            $isActivePaymentMethod = $configProviderPaymentMethod->getActive($storeId);
+
+            // Only validate if payment method is active when NOT skipping active check
+            if (!$skipActiveCheck && $isActivePaymentMethod == Enablemode::ENABLE_OFF) {
+                $this->logger->addError(sprintf(
+                    '[SDK] | [Adapter] | [%s:%s] - Payment method %s is not active in store ID: %s. ' .
+                    'Ensure payment method is enabled in the store where the order was placed.',
                     __METHOD__,
                     __LINE__,
-                    $clientMode,
                     $paymentMethod,
                     $storeId
                 ));
-
-                return $clientMode;
+                throw new Exception(__(
+                    'Payment method %1 is not active in store ID %2. Enable it in Stores > Configuration for this store view.',
+                    $paymentMethod,
+                    $storeId
+                ));
             }
 
-            if ($paymentMethod) {
-                /** @var  AbstractConfigProvider $configProviderPaymentMethod */
-                $configProviderPaymentMethod = $this->configProviderFactory->get($paymentMethod);
-                $isActivePaymentMethod = $configProviderPaymentMethod->getActive($storeId);
-
-                // Only validate if payment method is active when NOT skipping active check
-                if (!$skipActiveCheck && $isActivePaymentMethod == Enablemode::ENABLE_OFF) {
-                    $this->logger->addError(sprintf(
-                        '[SDK] | [Adapter] | [%s:%s] - Payment method %s is not active in store ID: %s. ' .
-                        'Ensure payment method is enabled in the store where the order was placed.',
-                        __METHOD__,
-                        __LINE__,
-                        $paymentMethod,
-                        $storeId
-                    ));
-                    throw new Exception(__(
-                        'Payment method %1 is not active in store ID %2. Enable it in Stores > Configuration for this store view.',
-                        $paymentMethod,
-                        $storeId
-                    ));
-                }
-
-                // Check and preserve TEST mode setting from current configuration
-                // This handles cases where stored mode is not available (old orders)
-                if ($isActivePaymentMethod == Enablemode::ENABLE_TEST) {
-                    $clientMode = Config::TEST_MODE;
-                }
+            // Check and preserve TEST mode setting from current configuration
+            // This handles cases where stored mode is not available (old orders)
+            if ($isActivePaymentMethod == Enablemode::ENABLE_TEST) {
+                $clientMode = Config::TEST_MODE;
             }
         }
 
         return $clientMode;
+    }
+
+    /**
+     * Config provider type for the payment method code a request carries.
+     *
+     * A request can carry the Buckaroo service code instead of the Magento method code, for example
+     * the stored actual payment method of a PayPerEmail order paid with Bancontact
+     * ("bancontactmrcash") or a card order ("visa"). The config providers are keyed by method code.
+     *
+     * @param string $paymentMethod
+     *
+     * @return string
+     */
+    private function resolveConfigProviderType(string $paymentMethod): string
+    {
+        $methodCode = $this->paymentMethodCodeResolver->resolve($paymentMethod);
+
+        return $methodCode === null ? $paymentMethod : str_replace('buckaroo_magento2_', '', $methodCode);
     }
 
     /**
@@ -465,6 +614,10 @@ class BuckarooAdapter
     /**
      * Validate request
      *
+     * The store id must be the store of the order the push belongs to. The push endpoint is a REST
+     * route carrying no store code, so the ambient store is the default store view of the default
+     * website — validating against its keys would use the wrong secret on a multi-store install.
+     *
      * @param mixed    $postData
      * @param mixed    $authHeader
      * @param mixed    $uri
@@ -484,5 +637,16 @@ class BuckarooAdapter
         } catch (\Buckaroo\Exceptions\BuckarooException $e) {
             throw new Exception(new Phrase($e->getMessage()), $e, $e->getCode());
         }
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->buckaroo = null;
+        $this->lastClientMode = null;
     }
 }

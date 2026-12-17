@@ -1,22 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
  -->
 <include xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_include.xsd">
@@ -97,7 +90,7 @@
             <config_path>buckaroo_magento2/refund/enabled</config_path>
         </field>
 
-        <field id="allow_push" translate="label comment tooltip" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+        <field id="allow_push" translate="label comment tooltip" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
             <label>Push Buckaroo Plaza Refunds to Magento</label>
             <comment><![CDATA[Allow 2-way refunding from Magento and Buckaroo Plaza.]]></comment>
             <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
@@ -118,7 +111,7 @@
             </depends>
         </field>
 
-        <field id="pending_approval" translate="label comment tooltip" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+        <field id="pending_approval" translate="label comment tooltip" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
             <label>Create Refund on Approve for Pending Approval Refunds</label>
             <comment><![CDATA[Yes - Create CreditMemo after approve from Plaza <br> No - Create CreditMemo on Request with status "Pending"]]></comment>
             <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
@@ -280,22 +273,44 @@
                 <config_path>buckaroo_magento2/account/create_order_before_transaction</config_path>
             </field>
 
-            <field id="ip_header" translate="label comment" type="text" sortOrder="180" showInDefault="1" showInWebsite="0" showInStore="0">
+            <field id="http_connect_timeout" translate="label comment" type="text" sortOrder="172" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Connection Timeout (seconds)</label>
+                <comment><![CDATA[How long to wait for the connection to Buckaroo, including DNS lookup and TLS handshake. Default 10, maximum 120.]]></comment>
+                <validate>validate-digits validate-digits-range digits-range-1-120</validate>
+                <config_path>buckaroo_magento2/account/http_connect_timeout</config_path>
+            </field>
+
+            <field id="http_timeout" translate="label comment" type="text" sortOrder="174" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Request Timeout (seconds)</label>
+                <comment><![CDATA[How long to wait for Buckaroo's answer to a request. Default 30, maximum 120.]]></comment>
+                <validate>validate-digits validate-digits-range digits-range-1-120</validate>
+                <config_path>buckaroo_magento2/account/http_timeout</config_path>
+            </field>
+
+            <field id="ip_header" translate="label comment" type="text" sortOrder="180" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Client IP Detection Headers</label>
                 <comment><![CDATA[Optional HTTP headers what will be taken into account for client IP detection. Comma separated list of multiple values is allowed.]]></comment>
                 <tooltip>Example: "X-Forwarded-For,CF-Connecting-IP". If "X-Forwarded-For" is empty then "CF-Connecting-IP" will be checked.</tooltip>
                 <config_path>buckaroo_magento2/account/ip_header</config_path>
             </field>
 
-            <field id="customer_additional_info" translate="label comment" type="multiselect" sortOrder="200" showInDefault="1" showInWebsite="0" showInStore="0">
-                <label>Add Customer Data to Request</label>
+            <field id="oauth_token_ip_limit" translate="label comment tooltip" type="text" sortOrder="185" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                <label>Card Token Requests per IP (per 10 minutes)</label>
+                <comment><![CDATA[Abuse limit for the Hosted Fields and Click to Pay token endpoints, counted per client IP. 0 disables the per-IP limit (the per-session limit always applies).]]></comment>
+                <tooltip>If the shop is behind a proxy, CDN or load balancer, set "Client IP Detection Headers" above. Otherwise all shoppers share the proxy's IP and this limit applies to the whole shop.</tooltip>
+                <validate>validate-digits validate-zero-or-greater</validate>
+                <config_path>buckaroo_magento2/account/oauth_token_ip_limit</config_path>
+            </field>
+
+            <field id="customer_additional_info" translate="label comment" type="multiselect" sortOrder="200" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Add customer data to request</label>
                 <source_model>Buckaroo\Magento2\Model\Config\Source\CustomerAdditionalInfo</source_model>
                 <comment><![CDATA[When adding custom fields to your transaction request you have to also add them to your Buckaroo <a href = "https://plaza.buckaroo.nl/Configuration/Merchant/CustomFields" target="_blank"> Plaza </a> account. Click on <a href="https://support.buckaroo.nl/categorie%C3%ABn/plugins/magento-2/faq-magento-2/add-custom-fields-to-transaction-requests" target="_blank"> read more </a> for additional information about adding this fields to the Plaza.]]></comment>
                 <config_path>buckaroo_magento2/account/customer_additional_info</config_path>
                 <can_be_empty>1</can_be_empty>
             </field>
 
-            <field id="cart_keep_alive" translate="label" type="select" sortOrder="205" showInDefault="1" showInWebsite="0" showInStore="0">
+            <field id="cart_keep_alive" translate="label" type="select" sortOrder="205" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Keep Cart Alive</label>
                 <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                 <comment><![CDATA[Optional will restore the cart when consumer use back button]]></comment>

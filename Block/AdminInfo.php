@@ -1,27 +1,21 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Block;
 
 use Buckaroo\Magento2\Helper\PaymentGroupTransaction;
 use Buckaroo\Magento2\Model\Method\BuckarooAdapter;
+use Buckaroo\Magento2\Model\PartialPayment\PartialPaymentMethods;
 use Buckaroo\Magento2\Model\ResourceModel\Giftcard\Collection as GiftcardCollection;
 use Buckaroo\Magento2\Service\LogoService;
 use Magento\Framework\DataObject;
@@ -41,6 +35,8 @@ use Magento\Payment\Gateway\ConfigInterface;
  */
 class AdminInfo extends ConfigurableInfo
 {
+    use GroupTransactionAmountFormatter;
+
     /**
      * @var PaymentGroupTransaction
      */
@@ -50,6 +46,11 @@ class AdminInfo extends ConfigurableInfo
      * @var GiftcardCollection
      */
     protected $giftcardCollection;
+
+    /**
+     * @var PartialPaymentMethods|null
+     */
+    private $partialPaymentMethods;
 
     /**
      * @var LogoService
@@ -145,20 +146,12 @@ class AdminInfo extends ConfigurableInfo
         if ($this->getInfo()->getOrder() && $this->getInfo()->getOrder()->getIncrementId()) {
             $items = $this->groupTransaction->getGroupTransactionItems($this->getInfo()->getOrder()->getIncrementId());
             foreach ($items as $giftcard) {
-                if ($foundGiftcard = $this->giftcardCollection
-                    ->getItemByColumnValue('servicecode', $giftcard['servicecode'])
-                ) {
+                $partialPayment = $this->getPartialPaymentMethods()->find($giftcard['servicecode']);
+                if ($partialPayment !== null) {
                     $result[] = [
-                        'code'  => $giftcard['servicecode'],
-                        'label' => $foundGiftcard['label'],
-                        'logo'  => $foundGiftcard['logo']
-                    ];
-                }
-
-                if ($giftcard['servicecode'] == 'buckaroovoucher') {
-                    $result[] = [
-                        'code'  => $giftcard['servicecode'],
-                        'label' => 'Buckaroo Voucher',
+                        'code'  => $partialPayment['code'],
+                        'label' => $partialPayment['label'],
+                        'logo'  => $partialPayment['logo']
                     ];
                 }
             }
@@ -229,28 +222,17 @@ class AdminInfo extends ConfigurableInfo
             return null;
         }
 
-        // Try to find the giftcard in the collection
-        $foundGiftcard = $this->giftcardCollection->getItemByColumnValue('servicecode', $servicecode);
-
-        if ($foundGiftcard) {
-            return [
-                'code'  => $servicecode,
-                'label' => $foundGiftcard['label'],
-                'logo'  => $foundGiftcard['logo']
-            ];
+        $partialPayment = $this->getPartialPaymentMethods()->find($servicecode);
+        if ($partialPayment === null) {
+            // It's NOT a giftcard or voucher - don't display it
+            return null;
         }
 
-        // Special case for buckaroo voucher
-        if ($servicecode == 'buckaroovoucher') {
-            return [
-                'code'  => $servicecode,
-                'label' => 'Buckaroo Voucher',
-                'logo'  => null
-            ];
-        }
-
-        // It's NOT a giftcard - don't display it
-        return null;
+        return [
+            'code'  => $partialPayment['code'],
+            'label' => $partialPayment['label'],
+            'logo'  => $partialPayment['logo']
+        ];
     }
 
     /**
@@ -275,26 +257,17 @@ class AdminInfo extends ConfigurableInfo
         foreach ($items as $item) {
             $servicecode = $item['servicecode'];
 
-            // Check if it's a giftcard
-            $foundGiftcard = $this->giftcardCollection->getItemByColumnValue('servicecode', $servicecode);
+            $partialPayment = $this->getPartialPaymentMethods()->find($servicecode);
 
-            if ($foundGiftcard) {
-                // It's a giftcard
+            if ($partialPayment !== null) {
+                // A giftcard or voucher
                 $result[] = [
                     'type' => 'giftcard',
-                    'code' => $servicecode,
-                    'label' => $foundGiftcard['label'],
-                    'logo' => $foundGiftcard['logo'],
-                    'amount' => $item['amount'] ?? null
-                ];
-            } elseif ($servicecode == 'buckaroovoucher') {
-                // Special case for buckaroo voucher
-                $result[] = [
-                    'type' => 'giftcard',
-                    'code' => $servicecode,
-                    'label' => 'Buckaroo Voucher',
-                    'logo' => null,
-                    'amount' => $item['amount'] ?? null
+                    'code' => $partialPayment['code'],
+                    'label' => $partialPayment['label'],
+                    'logo' => $partialPayment['logo'],
+                    'amount' => $item['amount'] ?? null,
+                    'currency' => $item['currency'] ?? null
                 ];
             } else {
                 // It's a regular payment method (ideal, alipay, paypal, etc)
@@ -304,7 +277,8 @@ class AdminInfo extends ConfigurableInfo
                     'code' => strtolower($servicecode),
                     'label' => $label,
                     'logo' => null,
-                    'amount' => $item['amount'] ?? null
+                    'amount' => $item['amount'] ?? null,
+                    'currency' => $item['currency'] ?? null
                 ];
             }
         }
@@ -515,5 +489,19 @@ class AdminInfo extends ConfigurableInfo
                 )
             );
         }
+    }
+
+    /**
+     * Giftcards and the voucher, built from the giftcard collection this block already has
+     *
+     * @return PartialPaymentMethods
+     */
+    private function getPartialPaymentMethods(): PartialPaymentMethods
+    {
+        if ($this->partialPaymentMethods === null) {
+            $this->partialPaymentMethods = new PartialPaymentMethods($this->giftcardCollection);
+        }
+
+        return $this->partialPaymentMethods;
     }
 }

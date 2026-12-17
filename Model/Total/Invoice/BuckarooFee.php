@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Model\Total\Invoice;
@@ -45,16 +38,10 @@ class BuckarooFee extends \Magento\Sales\Model\Order\Invoice\Total\AbstractTotal
          * @noinspection PhpUndefinedMethodInspection
          */
         if ($order->getBaseBuckarooFee() && $baseBuckarooFeeLeft > 0) {
-            if ($baseBuckarooFeeLeft < $invoice->getBaseGrandTotal()) {
-                $invoice->setGrandTotal($invoice->getGrandTotal() + $buckarooFeeLeft);
-                $invoice->setBaseGrandTotal($invoice->getBaseGrandTotal() + $baseBuckarooFeeLeft);
-            } else {
-                $buckarooFeeLeft = $invoice->getGrandTotal();
-                $baseBuckarooFeeLeft = $invoice->getBaseGrandTotal();
-
-                $invoice->setGrandTotal(0);
-                $invoice->setBaseGrandTotal(0);
-            }
+            // The fee is paid on top of the rest of the order, so it is always added in full,
+            // also when it is equal to or higher than the products, shipping and tax
+            $invoice->setGrandTotal($invoice->getGrandTotal() + $buckarooFeeLeft);
+            $invoice->setBaseGrandTotal($invoice->getBaseGrandTotal() + $baseBuckarooFeeLeft);
 
             /**
              * @noinspection PhpUndefinedMethodInspection

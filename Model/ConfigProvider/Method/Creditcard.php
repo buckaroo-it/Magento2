@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Model\ConfigProvider\Method;
@@ -44,6 +37,7 @@ class Creditcard extends AbstractConfigProvider
     public const XPATH_CREDITCARD_MASTERCARD_UNSECURE_HOLD = 'mastercard_unsecure_hold';
     public const XPATH_CREDITCARD_VISA_UNSECURE_HOLD       = 'visa_unsecure_hold';
     public const XPATH_CREDITCARD_MAESTRO_UNSECURE_HOLD    = 'maestro_unsecure_hold';
+    public const XPATH_CREDITCARD_DANKORT_UNSECURE_HOLD    = 'dankort_unsecure_hold';
 
     public const XPATH_CREDITCARD_ALLOWED_CREDITCARDS = 'payment/buckaroo_magento2_creditcard/allowed_issuers';
     public const XPATH_SORTED_ISSUERS                 = 'sorted_issuers';
@@ -142,11 +136,14 @@ class Creditcard extends AbstractConfigProvider
     /**
      * Get all available issuers filtered by allowed selection
      *
+     * @param null|int|string $store        Store whose allowed cards apply; defaults to the current store
+     * @param string|null     $allowedCodes Comma-separated allowed cards to use instead of the store's
+     *
      * @return array
      */
-    public function getAllIssuers(): array
+    public function getAllIssuers($store = null, ?string $allowedCodes = null): array
     {
-        $allowedCodes = $this->getAllowedCreditcards();
+        $allowedCodes = $allowedCodes ?? $this->getAllowedCreditcards($store);
 
         if (empty($allowedCodes)) {
             return [];
@@ -176,11 +173,13 @@ class Creditcard extends AbstractConfigProvider
     /**
      * Add the active flag to the creditcard list. This is used in the checkout process.
      *
+     * @param null|int|string $store Store whose allowed cards apply; defaults to the current store
+     *
      * @return array
      */
-    public function formatIssuers(): array
+    public function formatIssuers($store = null): array
     {
-        $sorted = $this->getSortedIssuers();
+        $sorted = $this->getSortedIssuers($store);
         $sorted = $sorted ? explode(',', $sorted) : [];
 
         if (!empty($sorted)) {
@@ -196,7 +195,7 @@ class Creditcard extends AbstractConfigProvider
             $allCreditcard[$item['code']] = $item;
         }
 
-        $allowed = explode(',', (string)$this->getAllowedCreditcards());
+        $allowed = explode(',', (string)$this->getAllowedCreditcards($store));
         $cards = [];
         foreach ($allowed as $value) {
             if (isset($allCreditcard[$value])) {
@@ -218,6 +217,8 @@ class Creditcard extends AbstractConfigProvider
      * @param string $extension
      *
      * @return string
+     *
+     * @SuppressWarnings(PHPMD.UnusedFormalParameter) The card logos are always SVG; the signature is the parent's
      */
     public function getImageUrl($imgName, string $extension = 'png')
     {
@@ -376,6 +377,18 @@ class Creditcard extends AbstractConfigProvider
     public function getMaestroUnsecureHold($store = null)
     {
         return $this->getMethodConfigValue(self::XPATH_CREDITCARD_MAESTRO_UNSECURE_HOLD, $store);
+    }
+
+    /**
+     * Get the Dankort unsecure hold setting.
+     *
+     * @param null|int|string $store
+     *
+     * @return mixed
+     */
+    public function getDankortUnsecureHold($store = null)
+    {
+        return $this->getMethodConfigValue(self::XPATH_CREDITCARD_DANKORT_UNSECURE_HOLD, $store);
     }
 
     /**

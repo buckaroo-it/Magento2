@@ -1,22 +1,15 @@
 <?php
 
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test\Unit\Block\Adminhtml\System\Config\Fieldset;
@@ -29,9 +22,15 @@ class PaymentTest extends BaseTest
 {
     protected $instanceClass = Payment::class;
 
+    /**
+     * @var \Magento\Framework\ObjectManagerInterface|null
+     */
+    private $previousObjectManager;
+
     public function setUp(): void
     {
         parent::setUp();
+        $this->previousObjectManager = $this->objectManagerInstance()->getValue();
         // Payment's parent (Config Fieldset) pulls SecureHtmlRenderer from the
         // global ObjectManager because Payment::__construct does not forward it.
         $objectManager = $this->createMock(\Magento\Framework\ObjectManagerInterface::class);
@@ -41,9 +40,20 @@ class PaymentTest extends BaseTest
         \Magento\Framework\App\ObjectManager::setInstance($objectManager);
     }
 
+    protected function tearDown(): void
+    {
+        // Put back whatever global ObjectManager other tests in the run were using.
+        $this->objectManagerInstance()->setValue(null, $this->previousObjectManager);
+        parent::tearDown();
+    }
+
+    private function objectManagerInstance(): \ReflectionProperty
+    {
+        return new \ReflectionProperty(\Magento\Framework\App\ObjectManager::class, '_instance');
+    }
+
     public function testIsCollapseState()
     {
-
         $instance = $this->getInstance();
 
         $elementMock = $this->getFakeMock(AbstractElement::class)->getMock();
@@ -54,13 +64,11 @@ class PaymentTest extends BaseTest
 
     public function testGetHeaderCommentHtml()
     {
-
         $instance = $this->getInstance();
 
         $elementMock = $this->getFakeMock(AbstractElement::class)->getMock();
 
         $result = $this->invokeArgs('_getHeaderCommentHtml', [$elementMock], $instance);
-        $this->assertIsString($result);
-        $this->assertEquals(0, strlen($result));
+        $this->assertSame('', $result);
     }
 }

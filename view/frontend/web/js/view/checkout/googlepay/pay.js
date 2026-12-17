@@ -1,20 +1,13 @@
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 define(
     [
@@ -25,7 +18,9 @@ define(
         'Magento_Checkout/js/model/totals',
         'Magento_Checkout/js/model/payment/additional-validators',
         'Magento_Customer/js/customer-data',
+        'Buckaroo_Magento2/js/view/checkout/payment-processing',
         'mage/translate',
+        'Buckaroo_Magento2/js/view/checkout/product-selection',
         'BuckarooSdk'
     ],
     function (
@@ -36,12 +31,20 @@ define(
         totals,
         additionalValidators,
         customerData,
-        $t
+        paymentProcessing,
+        $t,
+        productSelection
     ) {
         'use strict';
 
 
         var transactionResult = ko.observable(null);
+
+
+        // Milliseconds Google Pay waits for the order request before the sheet is completed
+
+
+        var PAYMENT_AUTHORIZATION_TIMEOUT = 25000;
         var canShowMethod = ko.observable(false);
 
         return {
@@ -203,71 +206,20 @@ define(
             },
 
             /**
-             * Validate product options before payment
-             * Uses cached productSelected data (Apple Pay approach)
+             * Validate the product form before the Google Pay sheet opens: the same check as Magento's
+             * Add to Cart button, then take the selection as it is on the page now
              */
             validateProductOptions: function() {
-                // Only validate on product pages
                 if (this.payMode !== 'product') {
                     return true;
                 }
 
-                var productForm = document.querySelector("#product_addtocart_form");
-                if (!productForm) {
-                    return true;
-                }
-
-                var isValid = true;
-                var errorMessage = "Please select all required product options.";
-                var missingOptions = [];
-
-                // Check if we have selected options from our watcher
-                var selectedOptions = this.productSelected.selected_options || {};
-
-                // Check all configurable swatch options
-                var swatchElements = productForm.querySelectorAll("div.swatch-attribute");
-                swatchElements.forEach(function(element) {
-                    var attributeId = element.getAttribute("data-attribute-id");
-                    var attributeCode = element.getAttribute("data-attribute-code");
-
-                    var label = element.querySelector(".swatch-attribute-label");
-                    var labelText = label ? label.textContent.trim() : (attributeCode || "Option");
-
-                    // Check if this attribute is selected in our cached data
-                    if (!selectedOptions[attributeId] || selectedOptions[attributeId] === "") {
-                        isValid = false;
-                        missingOptions.push(labelText);
-                    }
-                });
-
-                // Check dropdown configurable options
-                var dropdownElements = productForm.querySelectorAll("select[name*=\"super_attribute\"]");
-                dropdownElements.forEach(function(select, index) {
-                    var selectValue = select.value;
-                    var fieldElement = select.closest(".field");
-                    var label = fieldElement ? fieldElement.querySelector("label .required, label span") : null;
-                    var labelText = label ? label.textContent.trim() : ("Option " + (index + 1));
-
-                    if (!selectValue || selectValue === "") {
-                        isValid = false;
-                        missingOptions.push(labelText);
-                    }
-                });
-
-                if (missingOptions.length > 0) {
-                    errorMessage = "Please select: " + missingOptions.join(", ");
-                }
-
-                if (!isValid) {
-                    // Show error message using Magento's messaging system
-                    customerData.set('messages', {
-                        messages: [{
-                            type: 'error',
-                            text: errorMessage
-                        }]
-                    });
+                if (!productSelection.validate()) {
                     return false;
                 }
+
+                $.extend(this.productSelected, productSelection.read());
+                this.updateProductPrice();
 
                 return true;
             },
@@ -372,7 +324,9 @@ define(
 
                     // Button styling
                     buttonColor: config.buttonStyle || 'black', // 'black', 'white', 'default'
-                    buttonType: 'buy', // 'book', 'buy', 'checkout', 'donate', 'order', 'pay', 'plain', 'subscribe'
+                    // One setting for product page, cart and checkout. Missing on pages cached
+                    // before this setting existed, so fall back to Google's default.
+                    buttonType: config.buttonType || 'buy',
                     buttonContainerId: buttonContainerId,
                     buttonLocale: config.locale || 'en',
 
@@ -584,23 +538,58 @@ define(
             processPayment: function (paymentData) {
                 var self = this;
 
-                return new Promise(function (resolve, reject) {
-                    try {
-                        // Store the payment data in observable
-                        // The order-handler subscribes to this and will handle order placement
-                        self.transactionResult(paymentData);
+                return new Promise(function (resolve) {
+                    var settled = false,
+                        settle = function (succeeded, reason) {
+                            // A failure removes the overlay even when the sheet was already completed
+                            // by the timeout: the order request can fail after that
+                            if (!succeeded) {
+                                paymentProcessing.hide();
+                            }
+                            if (settled) {
+                                return;
+                            }
+                            settled = true;
+                            self.settlePayment = null;
+                            resolve(succeeded ? {success: true} : {
+                                success: false,
+                                errorMessage: $t('Payment processing failed. Please try again.'),
+                                errorReason: reason || 'OTHER_ERROR'
+                            });
+                        };
 
-                        resolve({
-                            success: true
-                        });
+                    // Report the outcome of the order request to Google Pay instead of success up front.
+                    // A request still running after the wait is one whose answer from Buckaroo is late;
+                    // the order is kept pending for it.
+                    paymentProcessing.show();
+                    self.settlePayment = settle;
+                    setTimeout(function () {
+                        settle(true);
+                    }, PAYMENT_AUTHORIZATION_TIMEOUT);
+
+                    try {
+                        // The order handler / payment renderer subscribes to this and places the order
+                        self.transactionResult(paymentData);
                     } catch (error) {
-                        resolve({
-                            success: false,
-                            errorMessage: $t('Payment processing failed. Please try again.'),
-                            errorReason: 'PAYMENT_DATA_INVALID'
-                        });
+                        settle(false, 'PAYMENT_DATA_INVALID');
                     }
                 });
+            },
+
+            /**
+             * Called once the order request returned
+             *
+             * @param {Boolean} succeeded
+             */
+            completePayment: function (succeeded) {
+                // The order could not be placed: remove the overlay, also when the sheet was already
+                // completed by the timeout
+                if (!succeeded) {
+                    paymentProcessing.hide();
+                }
+                if (typeof this.settlePayment === 'function') {
+                    this.settlePayment(succeeded);
+                }
             },
 
             /**

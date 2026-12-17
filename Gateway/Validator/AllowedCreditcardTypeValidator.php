@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -26,12 +19,17 @@ use Buckaroo\Magento2\Observer\DataAssignObserver;
 use Magento\Payment\Gateway\Validator\AbstractValidator;
 use Magento\Payment\Gateway\Validator\ResultInterface;
 use Magento\Payment\Gateway\Validator\ResultInterfaceFactory;
+use Magento\Quote\Model\Quote\Payment as QuotePayment;
 
 /**
  * Accept a chosen card brand only when the merchant allows it.
  *
  * Registered as the "global" validator, so it runs when the payment is assigned and placed, and
  * not on capture or refund of an order whose brand was allowed at the time.
+ *
+ * A missing brand is rejected when the order is placed, before the Buckaroo SDK turns it into
+ * "Missing creditcard name". While the method is only being saved on the quote, the brand may not
+ * be chosen yet (Hyvä selects it afterwards), so a missing brand is accepted there.
  */
 class AllowedCreditcardTypeValidator extends AbstractValidator
 {
@@ -64,9 +62,12 @@ class AllowedCreditcardTypeValidator extends AbstractValidator
         $payment = $validationSubject['payment'] ?? null;
         $cardType = $payment ? $payment->getAdditionalInformation(DataAssignObserver::CARD_TYPE) : null;
 
-        // Without a chosen brand the shopper picks one on the Buckaroo payment page
         if ($cardType === null || $cardType === '') {
-            return $this->createResult(true);
+            if ($payment instanceof QuotePayment) {
+                return $this->createResult(true);
+            }
+
+            return $this->createResult(false, [__('A credit card or debit card brand must be provided.')]);
         }
 
         $allowed = array_map(

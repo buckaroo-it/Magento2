@@ -2,22 +2,15 @@
 declare(strict_types=1);
 
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test\Unit\Service;
@@ -77,12 +70,25 @@ class OauthTokenServiceTest extends BaseTest
         $cache->expects($this->once())->method('load')->willReturn(false);
         $cache->expects($this->once())
             ->method('save')
-            ->with('encrypted-cache-payload', $this->callback('is_string'), [], 3540);
+            ->with(
+                'encrypted-cache-payload',
+                'buckaroo_oauth_access_token_c66b5dd361a9a9593a64888c156c0446b2de70968a14434e3513a2fd171d3567',
+                [],
+                3540
+            );
 
         $curl = $this->createMock(Curl::class);
-        $curl->expects($this->once())->method('setTimeout');
+        $curl->expects($this->once())->method('setTimeout')->with(10);
         $curl->expects($this->once())->method('setCredentials')->with('client-id', 'client-secret');
-        $curl->expects($this->once())->method('post');
+        $curl->expects($this->once())
+            ->method('addHeader')
+            ->with('Content-Type', 'application/x-www-form-urlencoded');
+        $curl->expects($this->once())
+            ->method('post')
+            ->with(
+                'https://auth.buckaroo.io/oauth/token',
+                'grant_type=client_credentials&scope=hostedfields%3Asave'
+            );
         $curl->method('getBody')->willReturn(json_encode([
             'access_token' => 'fresh-token',
             'expires_in'   => 3600,

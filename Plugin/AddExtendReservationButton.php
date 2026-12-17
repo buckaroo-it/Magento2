@@ -1,30 +1,25 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Plugin;
 
+use Buckaroo\Magento2\Helper\JsString;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Service\Order\ExtendReservation;
 use Magento\Backend\Block\Widget\Button\ButtonList;
 use Magento\Backend\Block\Widget\Button\Toolbar;
+use Magento\Framework\AuthorizationInterface;
 use Magento\Framework\UrlInterface;
 use Magento\Framework\View\Element\AbstractBlock;
 use Magento\Sales\Api\OrderRepositoryInterface;
@@ -36,6 +31,11 @@ use Magento\Sales\Model\Order;
  */
 class AddExtendReservationButton
 {
+    /**
+     * ACL resource that grants access to the Extend Klarna Reservation order action
+     */
+    public const ADMIN_RESOURCE = 'Buckaroo_Magento2::extend_reservation';
+
     /**
      * @var OrderRepositoryInterface
      */
@@ -57,21 +57,29 @@ class AddExtendReservationButton
     private BuckarooLoggerInterface $logger;
 
     /**
+     * @var AuthorizationInterface
+     */
+    private AuthorizationInterface $authorization;
+
+    /**
      * @param OrderRepositoryInterface $orderRepository
      * @param ExtendReservation        $extendReservationService
      * @param UrlInterface             $urlBuilder
      * @param BuckarooLoggerInterface  $logger
+     * @param AuthorizationInterface   $authorization
      */
     public function __construct(
         OrderRepositoryInterface $orderRepository,
         ExtendReservation $extendReservationService,
         UrlInterface $urlBuilder,
-        BuckarooLoggerInterface $logger
+        BuckarooLoggerInterface $logger,
+        AuthorizationInterface $authorization
     ) {
         $this->orderRepository          = $orderRepository;
         $this->extendReservationService = $extendReservationService;
         $this->urlBuilder               = $urlBuilder;
         $this->logger                   = $logger;
+        $this->authorization            = $authorization;
     }
 
     /**
@@ -96,6 +104,10 @@ class AddExtendReservationButton
             return;
         }
 
+        if (!$this->authorization->isAllowed(self::ADMIN_RESOURCE)) {
+            return;
+        }
+
         $order = $this->getOrder((int)$orderId);
 
         if ($order === null || !$this->extendReservationService->canExtend($order)) {
@@ -112,9 +124,9 @@ class AddExtendReservationButton
             [
                 'label'   => __('Extend Klarna Reservation'),
                 'onclick' => sprintf(
-                    "confirmSetLocation('%s', '%s')",
-                    __('Are you sure you want to extend the Klarna reservation?'),
-                    $actionUrl
+                    'confirmSetLocation(%s, %s)',
+                    JsString::encode(__('Are you sure you want to extend the Klarna reservation?')),
+                    JsString::encode($actionUrl)
                 ),
                 'class'   => 'reset',
             ],

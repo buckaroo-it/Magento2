@@ -1,26 +1,21 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Gateway\Request\Articles\ArticlesHandler;
 
+use Magento\Quote\Model\ResourceModel\Quote as QuoteResource;
+use Magento\Store\Model\App\Emulation;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface as BuckarooLog;
 use Buckaroo\Magento2\Model\ConfigProvider\BuckarooFee;
 use Buckaroo\Magento2\Model\ConfigProvider\Factory as ConfigProviderMethodFactory;
@@ -60,6 +55,8 @@ class AfterpayHandler extends AbstractArticlesHandler
      * @param ConfigProviderMethodFactory $configProviderMethodFactory
      * @param PayReminderService          $payReminderService
      * @param Image                       $imageHelper
+     * @param QuoteResource|null          $quoteResource
+     * @param Emulation|null              $appEmulation                Renders labels in the order store's locale
      *
      * @SuppressWarnings(PHPMD.ExcessiveParameterList)
      */
@@ -73,7 +70,9 @@ class AfterpayHandler extends AbstractArticlesHandler
         SoftwareData $softwareData,
         ConfigProviderMethodFactory $configProviderMethodFactory,
         PayReminderService $payReminderService,
-        Image $imageHelper
+        Image $imageHelper,
+        ?QuoteResource $quoteResource = null,
+        ?Emulation $appEmulation = null
     ) {
         parent::__construct(
             $scopeConfig,
@@ -84,7 +83,9 @@ class AfterpayHandler extends AbstractArticlesHandler
             $configProviderBuckarooFee,
             $softwareData,
             $configProviderMethodFactory,
-            $payReminderService
+            $payReminderService,
+            $quoteResource,
+            $appEmulation
         );
 
         $this->imageHelper = $imageHelper;

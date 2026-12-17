@@ -1,22 +1,15 @@
 <?php
 
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test\Unit\Model\ConfigProvider\Method;
@@ -174,4 +167,45 @@ class CreditcardTest extends BaseTest
         // Assert
         $this->assertNull($result);
     }
+
+    /**
+     * The checkout template only renders the card picker for selection type 1 or 2, so a store
+     * without a saved value must fall back to a default from etc/config.xml.
+     */
+    public function testConfigXmlHasDefaultSelectionTypeForCreditcard()
+    {
+        $configXml = simplexml_load_file(dirname(__DIR__, 5) . '/etc/config.xml');
+        $this->assertNotFalse($configXml);
+
+        $creditcard = $configXml->default->payment->buckaroo_magento2_creditcard;
+        $this->assertTrue(isset($creditcard->selection_type));
+        $this->assertSame('1', (string)$creditcard->selection_type);
+    }
+
+    public function testGetAllIssuersUsesTheGivenAllowedCardsInsteadOfTheStoreSetting()
+    {
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->expects($this->never())->method('getValue');
+
+        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
+        $result = $instance->getAllIssuers(1, 'AMEX,visa');
+
+        $this->assertSame(['amex', 'visa'], array_keys($result));
+        $this->assertSame('American Express', $result['amex']['name']);
+    }
+
+    public function testGetAllIssuersReadsTheStoreSettingWhenNoAllowedCardsAreGiven()
+    {
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->expects($this->once())
+            ->method('getValue')
+            ->with(Creditcard::XPATH_CREDITCARD_ALLOWED_CREDITCARDS, ScopeInterface::SCOPE_STORE, 3)
+            ->willReturn('mastercard');
+
+        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
+
+        $this->assertSame(['mastercard'], array_keys($instance->getAllIssuers(3)));
+        $this->assertSame([], $instance->getAllIssuers(3, ''));
+    }
 }
+

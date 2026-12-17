@@ -1,38 +1,39 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Plugin;
 
+use Buckaroo\Magento2\Helper\JsString;
+use Buckaroo\Magento2\Helper\StoreId;
 use Buckaroo\Magento2\Exception as BuckarooException;
 use Buckaroo\Magento2\Model\ConfigProvider\Factory;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\PayLink;
 use Magento\Backend\Block\Widget\Button\ButtonList;
 use Magento\Backend\Block\Widget\Button\Toolbar;
 use Magento\Framework\App\RequestInterface;
+use Magento\Framework\AuthorizationInterface;
 use Magento\Framework\UrlInterface;
 use Magento\Framework\View\Element\AbstractBlock;
 use Magento\Sales\Api\OrderRepositoryInterface;
 
 class PluginBefore
 {
+    /**
+     * ACL resource that grants access to the Create Paylink order action
+     */
+    public const ADMIN_RESOURCE = 'Buckaroo_Magento2::paylink';
+
     /**
      * @var OrderRepositoryInterface
      */
@@ -54,18 +55,26 @@ class PluginBefore
     private $request;
 
     /**
+     * @var AuthorizationInterface
+     */
+    private $authorization;
+
+    /**
      * @param Factory                  $configProviderMethodFactory
      * @param OrderRepositoryInterface $orderRepository
      * @param UrlInterface             $urlBuilder
+     * @param AuthorizationInterface   $authorization
      */
     public function __construct(
         Factory $configProviderMethodFactory,
         OrderRepositoryInterface $orderRepository,
-        UrlInterface $urlBuilder
+        UrlInterface $urlBuilder,
+        AuthorizationInterface $authorization
     ) {
         $this->configProviderMethodFactory = $configProviderMethodFactory;
         $this->orderRepository = $orderRepository;
         $this->urlBuilder = $urlBuilder;
+        $this->authorization = $authorization;
     }
 
     /**
@@ -84,13 +93,17 @@ class PluginBefore
         AbstractBlock $context,
         ButtonList $buttonList
     ) {
+        if (!$this->authorization->isAllowed(self::ADMIN_RESOURCE)) {
+            return;
+        }
+
         if ($orderId = $context->getRequest()->getParam('order_id')) {
             $viewUrl = $this->urlBuilder->getUrl('buckaroo/paylink/index/order', ['order_id' => $orderId]);
             $order = $this->orderRepository->get($orderId);
             $state = $order->getState();
             $config = $this->configProviderMethodFactory->get('paylink');
             $this->request = $context->getRequest();
-            if ($config->getActive() != '0' &&
+            if ($config->getActive(StoreId::normalize($order->getStoreId())) != '0' &&
                 $this->request->getFullActionName() == 'sales_order_view' &&
                 $state == 'new' &&
                 ($order->getPayment()->getMethod() != PayLink::CODE)
@@ -100,9 +113,9 @@ class PluginBefore
                     [
                         'label'   => __('Create Paylink'),
                         'onclick' => sprintf(
-                            "confirmSetLocation('%s', '%s')",
-                            __('Are you sure you want create Paylink?'),
-                            $viewUrl
+                            'confirmSetLocation(%s, %s)',
+                            JsString::encode(__('Are you sure you want create Paylink?')),
+                            JsString::encode($viewUrl)
                         ),
                         'class'   => 'reset',
                     ],

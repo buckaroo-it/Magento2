@@ -1,35 +1,30 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Gateway\Request;
 
+use Buckaroo\Magento2\Helper\StoreId;
 use Magento\Payment\Gateway\Data\PaymentDataObjectInterface;
 use Magento\Payment\Gateway\Request\BuilderInterface;
 use Magento\Payment\Model\InfoInterface;
 use Magento\Sales\Model\Order;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
 /**
  * @SuppressWarnings(PHPMD.NumberOfChildren)
  */
-abstract class AbstractDataBuilder implements BuilderInterface
+abstract class AbstractDataBuilder implements BuilderInterface, ResetAfterRequestInterface
 {
     /**
      * @var Order
@@ -97,6 +92,24 @@ abstract class AbstractDataBuilder implements BuilderInterface
     }
 
     /**
+     * Retrieves the store id of the order the request is being built for.
+     *
+     * Every configuration read inside a builder has to be scoped to this, not to the ambient
+     * store: a request can be built from the push webapi route, an admin action or a cron job,
+     * none of which sit in the order's store view.
+     *
+     * @return int|null
+     */
+    public function getStoreId(): ?int
+    {
+        if ($this->order === null) {
+            return null;
+        }
+
+        return StoreId::normalize($this->order->getStoreId());
+    }
+
+    /**
      * Sets the order associated with the payment.
      *
      * @param Order $order
@@ -108,5 +121,16 @@ abstract class AbstractDataBuilder implements BuilderInterface
         $this->order = $order;
 
         return $this;
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->order = null;
+        $this->payment = null;
     }
 }

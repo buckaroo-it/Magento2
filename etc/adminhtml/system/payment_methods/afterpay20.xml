@@ -1,22 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
  -->
 <include xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_include.xsd">
@@ -41,7 +34,7 @@
         </field>
 
         <field id="create_invoice_after_shipment" translate="label comment" type="select" sortOrder="12" showInDefault="1" showInWebsite="1" showInStore="1">
-            <label>Create invoice after shipment</label>
+            <label>Create Invoice After Shipment</label>
             <comment><![CDATA[If set to 'No' the order is not invoiced after creating a shipment.]]></comment>
             <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
             <config_path>payment/buckaroo_magento2_afterpay20/create_invoice_after_shipment</config_path>
@@ -109,7 +102,7 @@
 
 
         <group id="buckaroo_magento2_default" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
-            <label>Method specific configuration</label>
+            <label>Method Specific Configuration</label>
             <field id="customer_type" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Riverty customer type</label>
                 <comment><![CDATA[This setting determines whether you accept Riverty payments for B2C, B2B or both customer types. When B2B is selected, this method is only shown when a company name is entered in the checkout process.]]></comment>
@@ -120,7 +113,7 @@
             <field id="min_amount_b2b" translate="label comment tooltip" type="text" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Min Order Amount for B2B</label>
                 <comment><![CDATA[Minimum order amount allowed.]]></comment>
-                <tooltip>The payment method shows only for orders with an order amount greater than the minimum amount.</tooltip>
+                <tooltip>The payment method shows only for orders with an order amount greater than or equal to the minimum amount.</tooltip>
                 <config_path>payment/buckaroo_magento2_afterpay20/min_amount_b2b</config_path>
                 <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
                 <depends>
@@ -131,7 +124,7 @@
             <field id="max_amount_b2b" translate="label comment tooltip" type="text" sortOrder="35" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Max Order Amount for B2B</label>
                 <comment><![CDATA[Maximum order amount allowed.]]></comment>
-                <tooltip>The payment method shows only for orders with an order amount smaller than the maximum amount.</tooltip>
+                <tooltip>The payment method shows only for orders with an order amount smaller than or equal to the maximum amount.</tooltip>
                 <config_path>payment/buckaroo_magento2_afterpay20/max_amount_b2b</config_path>
                 <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
                 <depends>
@@ -169,7 +162,7 @@
                 <comment><![CDATA[Leave empty to use default 'success' status.]]></comment>
                 <tooltip>To make a new status available it needs to be assigned to the correct state. See Magento documentation about state and status.</tooltip>
                 <source_model>Buckaroo\Magento2\Model\Config\Source\StatusesSuccess</source_model>
-                <config_path>payment/buckaroo_magento2_ideal/order_status_success</config_path>
+                <config_path>payment/buckaroo_magento2_afterpay20/order_status_success</config_path>
                 <depends>
                     <field id="active_status">1</field>
                 </depends>
@@ -180,7 +173,7 @@
                 <comment><![CDATA[Leave empty to use default 'failed' status.]]></comment>
                 <tooltip>To make a new status available it needs to be assigned to the correct state. See Magento documentation about state and status.</tooltip>
                 <source_model>Buckaroo\Magento2\Model\Config\Source\StatusesFailed</source_model>
-                <config_path>payment/buckaroo_magento2_ideal/order_status_failed</config_path>
+                <config_path>payment/buckaroo_magento2_afterpay20/order_status_failed</config_path>
                 <depends>
                     <field id="active_status">1</field>
                 </depends>
@@ -199,7 +192,7 @@
                 <field id="min_amount" translate="label comment tooltip" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Min Order Amount</label>
                     <comment><![CDATA[Minimum order amount allowed.]]></comment>
-                    <tooltip>The payment method shows only for orders with an order amount greater than the minimum amount.</tooltip>
+                    <tooltip>The payment method shows only for orders with an order amount greater than or equal to the minimum amount.</tooltip>
                     <config_path>payment/buckaroo_magento2_afterpay20/min_amount</config_path>
                     <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
                 </field>
@@ -207,7 +200,7 @@
                 <field id="max_amount" translate="label comment tooltip" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Max Order Amount</label>
                     <comment><![CDATA[Maximum order amount allowed.]]></comment>
-                    <tooltip>The payment method shows only for orders with an order amount smaller than the maximum amount.</tooltip>
+                    <tooltip>The payment method shows only for orders with an order amount smaller than or equal to the maximum amount.</tooltip>
                     <config_path>payment/buckaroo_magento2_afterpay20/max_amount</config_path>
                     <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
                 </field>
@@ -234,7 +227,7 @@
                     <config_path>payment/buckaroo_magento2_afterpay20/allowspecific</config_path>
                 </field>
 
-                <field id="specificcountry" translate="label" type="multiselect" sortOrder="80" showInDefault="1" showInWebsite="1" showInStore="0">
+                <field id="specificcountry" translate="label" type="multiselect" sortOrder="80" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Payment from Specific Country</label>
                     <comment><![CDATA[Only available when set to 'specific countries'.]]></comment>
                     <source_model>Magento\Directory\Model\Config\Source\Country</source_model>

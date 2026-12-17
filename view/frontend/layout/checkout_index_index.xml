@@ -1,22 +1,15 @@
 <?xml version="1.0"?>
 <!--
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
  -->
 <page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" layout="checkout" xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
@@ -24,10 +17,19 @@
         <css src="Buckaroo_Magento2::css/credit-cards.css" />
         <css src="Buckaroo_Magento2::css/styles.css" />
         <css src="https://checkout.buckaroo.nl/api/buckaroosdk/css" src_type="url"/>
-        <script src="https://applepay.cdn-apple.com/jsapi/1.latest/apple-pay-sdk.js" src_type="url"/>
     </head>
 
     <body>
+        <referenceBlock name="head.additional">
+            <block class="Magento\Framework\View\Element\Template" name="buckaroo_magento2.applepay.sdk"
+                   template="Buckaroo_Magento2::applepay/sdk.phtml">
+                <arguments>
+                    <argument name="view_model" xsi:type="object">Buckaroo\Magento2\ViewModel\ApplepaySdk</argument>
+                    <argument name="page" xsi:type="string">Checkout</argument>
+                </arguments>
+            </block>
+        </referenceBlock>
+
         <referenceBlock name="content">
             <block class="Buckaroo\Magento2\Block\Frontend\ThemeBodyClass" name="buckaroo.theme-body-class" />
         </referenceBlock>

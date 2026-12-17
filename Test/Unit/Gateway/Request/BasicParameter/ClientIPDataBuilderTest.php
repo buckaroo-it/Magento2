@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -26,9 +19,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Buckaroo\Magento2\Gateway\Request\BasicParameter\ClientIPDataBuilder;
 use Buckaroo\Magento2\Model\ConfigProvider\Account;
 use Buckaroo\Magento2\Test\Unit\Gateway\Request\AbstractDataBuilderTest;
-use Buckaroo\Resources\Constants\IPProtocolVersion;
 use Magento\Framework\App\RequestInterface;
-use Magento\Framework\HTTP\PhpEnvironment\RemoteAddress;
 use Magento\Sales\Api\Data\OrderPaymentInterface;
 use Magento\Sales\Model\Order;
 use Magento\Store\Model\Store;
@@ -66,6 +57,8 @@ class ClientIPDataBuilderTest extends AbstractDataBuilderTest
     }
 
     /**
+     * Without an IP header configured, a non-Trustly order sends the order's remote IP, not the
+     * X-Forwarded-For value.
      *
      * @param string $expectedAddress
      * @param int    $expectedType
@@ -76,34 +69,82 @@ class ClientIPDataBuilderTest extends AbstractDataBuilderTest
         $this->createOrderMock(
             $expectedAddress,
             'buckaroo_magento2_ideal',
-            $expectedAddress
+            '203.0.113.50'
         );
 
         $this->configProviderAccountMock->method('getIpHeader')
             ->willReturn('');
 
-        $remoteAddressMock = $this->createMock(RemoteAddress::class);
-        $remoteAddressMock->method('getRemoteAddress')
-            ->willReturn($expectedAddress);
-
         $result = $this->clientIPDataBuilder->build([
             'payment' => $this->getPaymentDOMock()
         ]);
 
-        $this->assertSame($expectedAddress, $result['clientIP']['address']);
-        $this->assertSame($expectedType, $result['clientIP']['type']);
+        $this->assertSame(
+            ['clientIP' => ['address' => $expectedAddress, 'type' => $expectedType]],
+            $result
+        );
+    }
+
+    public function testTrustlyOrderWithPrivateRemoteIpUsesTheForwardedIp(): void
+    {
+        $this->createOrderMock('10.0.0.5', 'buckaroo_magento2_trustly', '203.0.113.7');
+        $this->configProviderAccountMock->method('getIpHeader')->willReturn('');
+
+        $result = $this->clientIPDataBuilder->build(['payment' => $this->getPaymentDOMock()]);
+
+        $this->assertSame('203.0.113.7', $result['clientIP']['address']);
+    }
+
+    public function testTrustlyOrderBehindTheShopsOwnProxiesUsesThePublicForwardedIp(): void
+    {
+        $this->createOrderMock('10.0.0.5', 'buckaroo_magento2_trustly', '203.0.113.7, 172.20.1.2');
+        $this->configProviderAccountMock->method('getIpHeader')->willReturn('');
+
+        $result = $this->clientIPDataBuilder->build(['payment' => $this->getPaymentDOMock()]);
+
+        $this->assertSame('203.0.113.7', $result['clientIP']['address']);
+    }
+
+    public function testTrustlyOrderUsesTheAddressRecordedByTheNearestProxy(): void
+    {
+        $this->createOrderMock('10.0.0.5', 'buckaroo_magento2_trustly', '198.51.100.9, 203.0.113.7, 10.1.1.2');
+        $this->configProviderAccountMock->method('getIpHeader')->willReturn('');
+
+        $result = $this->clientIPDataBuilder->build(['payment' => $this->getPaymentDOMock()]);
+
+        $this->assertSame('203.0.113.7', $result['clientIP']['address']);
+    }
+
+    public function testTrustlyOrderWithOnlyPrivateForwardedIpsKeepsTheRemoteIp(): void
+    {
+        $this->createOrderMock('10.0.0.5', 'buckaroo_magento2_trustly', '10.1.1.1, 172.16.0.2');
+        $this->configProviderAccountMock->method('getIpHeader')->willReturn('');
+
+        $result = $this->clientIPDataBuilder->build(['payment' => $this->getPaymentDOMock()]);
+
+        $this->assertSame('10.0.0.5', $result['clientIP']['address']);
+    }
+
+    public function testOtherMethodKeepsThePrivateRemoteIp(): void
+    {
+        $this->createOrderMock('10.0.0.5', 'buckaroo_magento2_ideal', '203.0.113.7');
+        $this->configProviderAccountMock->method('getIpHeader')->willReturn('');
+
+        $result = $this->clientIPDataBuilder->build(['payment' => $this->getPaymentDOMock()]);
+
+        $this->assertSame('10.0.0.5', $result['clientIP']['address']);
     }
 
     public static function getBuildDataProvider(): array
     {
         return [
-            [
+            'ipv4' => [
                 'expectedAddress' => '192.168.1.1',
-                'expectedType'    => IPProtocolVersion::IPV4
+                'expectedType'    => 0 // IPProtocolVersion::IPV4
             ],
-            [
+            'ipv6' => [
                 'expectedAddress' => '2001:0db8:85a3:0000:0000:8a2e:0370:7334',
-                'expectedType'    => IPProtocolVersion::IPV6
+                'expectedType'    => 1 // IPProtocolVersion::IPV6
             ],
         ];
     }

@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Model\ConfigProvider;
@@ -35,6 +28,7 @@ class SecondChance
     public const XPATH_SECOND_CHANCE_TIMING2 = 'buckaroo_magento2/second_chance/second_chance_timing2';
     public const XPATH_NO_SEND_OUT_OF_STOCK = 'buckaroo_magento2/second_chance/no_send_second_chance';
     public const XPATH_PRUNE_DAYS = 'buckaroo_magento2/second_chance/prune_days';
+    public const XPATH_LINK_LIFETIME_DAYS = 'buckaroo_magento2/second_chance/link_lifetime_days';
     public const XPATH_MULTIPLE_EMAILS_SEND = 'buckaroo_magento2/second_chance/multiple_emails_send';
     public const XPATH_STREAK_ENABLED = 'buckaroo_magento2/second_chance/streak_enabled';
     public const XPATH_STREAK_MINUTES = 'buckaroo_magento2/second_chance/streak_minutes';
@@ -213,6 +207,24 @@ class SecondChance
             ScopeInterface::SCOPE_STORE,
             $store
         );
+    }
+
+    /**
+     * Get the number of days a reminder link stays valid after the last reminder was sent
+     *
+     * Zero means the link does not expire.
+     *
+     * @param \Magento\Store\Api\Data\StoreInterface|int|null $store
+     *
+     * @return int
+     */
+    public function getLinkLifetimeDays($store = null): int
+    {
+        return max(0, (int) $this->scopeConfig->getValue(
+            self::XPATH_LINK_LIFETIME_DAYS,
+            ScopeInterface::SCOPE_STORE,
+            $store
+        ));
     }
 
     /**

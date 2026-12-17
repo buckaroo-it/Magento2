@@ -13,7 +13,8 @@
         },
         "index": {
             "BUCKAROO_MAGENTO2_LOG_LOG_ID": true,
-            "BUCKAROO_MAGENTO2_LOG_ORDER_ID": true
+            "BUCKAROO_MAGENTO2_LOG_ORDER_ID": true,
+            "BUCKAROO_MAGENTO2_LOG_TIME": true
         }
     },
     "buckaroo_magento2_second_chance": {

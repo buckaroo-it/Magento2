@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -23,6 +16,7 @@ namespace Buckaroo\Magento2\Model\RequestPush;
 
 use Buckaroo\Magento2\Api\Data\PushRequestInterface;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
+use Buckaroo\Magento2\Logging\LogSanitizer;
 use Magento\Framework\ObjectManagerInterface;
 use Magento\Framework\Webapi\Rest\Request;
 
@@ -58,14 +52,6 @@ class RequestPushFactory
         $this->logger = $logger;
     }
 
-    private const PII_KEYS = [
-        'brq_customer_name', 'brq_billing_firstname', 'brq_billing_lastname', 'brq_billing_email',
-        'brq_billing_street', 'brq_billing_phone', 'brq_shipping_firstname', 'brq_shipping_lastname',
-        'brq_shipping_email', 'brq_shipping_street', 'brq_shipping_phone', 'brq_card_number',
-    ];
-
-    private const PII_JSON_KEYS = ['Customer', 'Billing', 'Shipping'];
-
     /**
      * Create push request
      *
@@ -85,7 +71,7 @@ class RequestPushFactory
                     '[PUSH] | [Factory] | [%s:%s] - Create Json Request Object | request: %s',
                     __METHOD__,
                     __LINE__,
-                    var_export($this->sanitizeJsonData($requestData), true)
+                    LogSanitizer::export($requestData)
                 ));
 
                 return $this->objectManager->create(
@@ -98,7 +84,7 @@ class RequestPushFactory
                 '[PUSH] | [Factory] | [%s:%s] - Not a JSON request, falling back to HTTP Post handler | Info: %s',
                 __METHOD__,
                 __LINE__,
-                $exception->getMessage()
+                LogSanitizer::singleLine($exception->getMessage())
             ));
         }
 
@@ -117,55 +103,12 @@ class RequestPushFactory
             '[PUSH] | [Factory] | [%s:%s] - Create HTTP Post Request Object | request: %s',
             __METHOD__,
             __LINE__,
-            var_export($this->sanitizePostData($postData), true)
+            LogSanitizer::export($postData)
         ));
 
         return $this->objectManager->create(
             HttppostPushRequest::class,
             ['requestData' => $postData]
         );
-    }
-
-    /**
-     * Redact PII fields from HTTP POST push data before logging.
-     *
-     * @param array $data
-     * @return array
-     */
-    private function sanitizePostData(array $data): array
-    {
-        foreach (self::PII_KEYS as $key) {
-            if (isset($data[$key])) {
-                $data[$key] = '***REDACTED***';
-            }
-        }
-        return $data;
-    }
-
-    /**
-     * Redact PII fields from JSON push data before logging.
-     *
-     * @param array $data
-     * @return array
-     */
-    private function sanitizeJsonData(array $data): array
-    {
-        foreach (self::PII_JSON_KEYS as $key) {
-            if (isset($data[$key])) {
-                $data[$key] = '***REDACTED***';
-            }
-        }
-
-        foreach (['Transaction', 'DataRequest'] as $root) {
-            if (isset($data[$root]) && is_array($data[$root])) {
-                foreach (self::PII_JSON_KEYS as $key) {
-                    if (isset($data[$root][$key])) {
-                        $data[$root][$key] = '***REDACTED***';
-                    }
-                }
-            }
-        }
-
-        return $data;
     }
 }

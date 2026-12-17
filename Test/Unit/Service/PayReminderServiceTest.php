@@ -62,6 +62,26 @@ class PayReminderServiceTest extends BaseTest
     }
 
     /**
+     * A retry on the same reserved order number in a later request reads the amount paid again.
+     */
+    public function testResetStateReadsTheAlreadyPaidAmountAgain(): void
+    {
+        $instance = $this->getInstance();
+        $this->paymentGroupTransactionMock->method('getAlreadyPaid')
+            ->with('100000001')
+            ->willReturnOnConsecutiveCalls(0.0, 30.0);
+
+        $order = $this->getFakeMock(Order::class)->onlyMethods([])->getMock();
+        $order->setData(['increment_id' => '100000001', 'grand_total' => 100.0]);
+
+        $this->assertSame('pay', $instance->getServiceAction('100000001'));
+        $instance->_resetState();
+
+        $this->assertEquals(70.0, $instance->getPayRemainder($order));
+        $this->assertSame('payRemainder', $instance->getServiceAction('100000001'));
+    }
+
+    /**
      * getPayRemainder() is declared to return float and must not return the
      * uninitialised null when nothing was paid (TypeError under strict_types).
      */

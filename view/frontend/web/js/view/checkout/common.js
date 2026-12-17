@@ -1,20 +1,13 @@
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 define(
     [
@@ -25,8 +18,27 @@ define(
 
         return {
 
+            /**
+             * Current storefront form key, sent with POSTs to Buckaroo endpoints that check it.
+             *
+             * Uses the form_key cookie first, because Magento copies it into the session on
+             * every request, then falls back to the checkout config value.
+             *
+             * @returns {string}
+             */
+            getFormKey: function () {
+                var match = document.cookie.match(/(?:^|; )form_key=([^;]*)/);
+
+                if (match) {
+                    return decodeURIComponent(match[1]);
+                }
+
+                return (window.checkoutConfig && window.checkoutConfig.formKey) || '';
+            },
+
             redirectHandle: function (response) {
-                if (response.RequiredAction !== undefined && response.RequiredAction.RedirectURL !== undefined) {
+                // RequiredAction is null when the payment needs no redirect (e.g. Point of Sale)
+                if (response && response.RequiredAction && response.RequiredAction.RedirectURL) {
                     if (window.location.hash && (window.location.hash == '#payment')) {
                         window.history.pushState(
                             null,

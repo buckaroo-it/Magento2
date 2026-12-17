@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -23,6 +16,7 @@ namespace Buckaroo\Magento2\Gateway\Request\BasicParameter;
 
 use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
 use Buckaroo\Magento2\Model\ConfigProvider\Account;
+use Buckaroo\Magento2\Model\ConfigProvider\Method\Trustly;
 use Buckaroo\Resources\Constants\IPProtocolVersion;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\HTTP\PhpEnvironment\RemoteAddress;
@@ -102,13 +96,7 @@ class ClientIPDataBuilder implements BuilderInterface
             return $remoteIp ?: '0.0.0.0';
         }
 
-        // trustly anyway should be w/o private ip
-        if (($order->getPayment()->getMethod() == 'trustly')
-            && $this->isIpPrivate($ip)
-            && $order->getXForwardedFor()
-        ) {
-            $ip = $order->getXForwardedFor();
-        }
+        $ip = $this->getTrustlyIp($order, (string)$ip);
 
         if (!$ip) {
             $remoteAddress = new RemoteAddress(
@@ -155,5 +143,47 @@ class ClientIPDataBuilder implements BuilderInterface
         }
 
         return false;
+    }
+
+    /**
+     * Trustly needs the shopper's public address: behind a proxy, take it from X-Forwarded-For
+     *
+     * @param Order  $order
+     * @param string $ip
+     *
+     * @return string
+     */
+    private function getTrustlyIp(Order $order, string $ip): string
+    {
+        if ($order->getPayment()->getMethod() !== Trustly::CODE
+            || !$this->isIpPrivate($ip)
+            || !$order->getXForwardedFor()
+        ) {
+            return $ip;
+        }
+
+        return $this->getFirstPublicIp((string)$order->getXForwardedFor()) ?: $ip;
+    }
+
+    /**
+     * Public address recorded by the nearest proxy in an X-Forwarded-For value ("client, proxy1, proxy2")
+     *
+     * Proxies append to the right, so the list is read from the right and the shop's own (private) proxies are
+     * skipped; entries further left come from earlier hops and are not used.
+     *
+     * @param string $forwardedFor
+     *
+     * @return string|null
+     */
+    private function getFirstPublicIp(string $forwardedFor): ?string
+    {
+        foreach (array_reverse(explode(',', $forwardedFor)) as $candidate) {
+            $candidate = trim($candidate);
+            if (filter_var($candidate, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 }

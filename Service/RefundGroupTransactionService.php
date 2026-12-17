@@ -1,28 +1,25 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Service;
 
+use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter as SdkAdapter;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
+use Magento\Framework\App\ObjectManager;
 use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
 use Buckaroo\Magento2\Helper\PaymentGroupTransaction;
+use Buckaroo\Magento2\Model\BuckarooStatusCode;
 use Buckaroo\Magento2\Model\GroupTransaction;
 use Magento\Framework\App\Request\Http;
 use Magento\Framework\App\RequestInterface;
@@ -37,12 +34,24 @@ use Buckaroo\Magento2\Logging\BuckarooLoggerInterface as BuckarooLog;
 use Buckaroo\Magento2\Model\ResourceModel\Giftcard\Collection as GiftcardCollection;
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Payment;
+use Buckaroo\Magento2\Model\PartialPayment\PartialPaymentMethods;
+use Buckaroo\Magento2\Gateway\Validator\RefundPendingApprovalValidator;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ * @SuppressWarnings(PHPMD.ExcessiveClassComplexity)
+ * @SuppressWarnings(PHPMD.ExcessiveParameterList)
  */
 class RefundGroupTransactionService
 {
+    /** Seconds after the last credit memo before a Buckaroo refund counts as not recorded */
+    private const UNRECORDED_REFUND_TOLERANCE = 30;
+
+    /**
+     * @var array transaction keys whose unrecorded refunds were already counted in this request
+     */
+    private array $unrecordedRefundsTaken = [];
+
     /**
      * Non-Intersolve giftcard brands that reject email/lastname in refund requests.
      */
@@ -102,9 +111,24 @@ class RefundGroupTransactionService
     private $giftcardCollection;
 
     /**
+     * @var PartialPaymentMethods|null
+     */
+    private $partialPaymentMethods;
+
+    /**
      * @var \Buckaroo\Magento2\Model\ResourceModel\GroupTransaction
      */
     private $groupTransactionResource;
+
+    /**
+     * @var TransactionCurrencyResolver|null
+     */
+    private $transactionCurrencyResolver;
+
+    /**
+     * @var RefundPendingApprovalValidator|null
+     */
+    private $pendingApprovalValidator;
 
     /**
      * @param PaymentGroupTransaction $paymentGroupTransaction
@@ -116,6 +140,8 @@ class RefundGroupTransactionService
      * @param GiftcardCollection $giftcardCollection
      * @param \Buckaroo\Magento2\Model\ResourceModel\GroupTransaction $groupTransactionResource
      * @param HandlerInterface|null $handler
+     * @param TransactionCurrencyResolver|null $transactionCurrencyResolver
+     * @param RefundPendingApprovalValidator|null $pendingApprovalValidator
      */
     public function __construct(
         PaymentGroupTransaction $paymentGroupTransaction,
@@ -126,8 +152,12 @@ class RefundGroupTransactionService
         ClientInterface $clientInterface,
         GiftcardCollection $giftcardCollection,
         \Buckaroo\Magento2\Model\ResourceModel\GroupTransaction $groupTransactionResource,
-        ?HandlerInterface $handler = null
+        ?HandlerInterface $handler = null,
+        ?TransactionCurrencyResolver $transactionCurrencyResolver = null,
+        ?RefundPendingApprovalValidator $pendingApprovalValidator = null
     ) {
+        $this->transactionCurrencyResolver = $transactionCurrencyResolver;
+        $this->pendingApprovalValidator = $pendingApprovalValidator;
         $this->groupTransactionResource = $groupTransactionResource;
         $this->requestDataBuilder = $requestDataBuilder;
         $this->transferFactory = $transferFactory;
@@ -183,11 +213,7 @@ class RefundGroupTransactionService
             return false;
         }
 
-        // Check if it's in the giftcard collection
-        $foundGiftcard = $this->giftcardCollection->getItemByColumnValue('servicecode', $transactionMethod);
-
-        // Also check for buckaroovoucher
-        return $foundGiftcard !== null || $transactionMethod === 'buckaroovoucher';
+        return $this->getPartialPaymentMethods()->isPartialPayment($transactionMethod);
     }
 
     /**
@@ -252,7 +278,7 @@ class RefundGroupTransactionService
                 ));
 
                 // Update amount left to refund ONLY on success
-                $this->amountLeftToRefund -= $refundAmount;
+                $this->amountLeftToRefund = round($this->amountLeftToRefund - $refundAmount, 2);
 
                 // Mark as refunded in payment info
                 $alreadyRefunded = (float)$payment->getAdditionalInformation('single_giftcard_refunded_amount');
@@ -303,9 +329,9 @@ class RefundGroupTransactionService
      */
     public function refundGroupTransactions(array &$buildSubject)
     {
+        $this->unrecordedRefundsTaken = [];
         $paymentDO = SubjectReader::readPayment($buildSubject);
         $this->amountLeftToRefund = (float)SubjectReader::readAmount($buildSubject);
-        $originalRefundAmount = $this->amountLeftToRefund;
 
         $order = $paymentDO->getOrder()->getOrder();
         $payment = $paymentDO->getPayment();
@@ -323,7 +349,17 @@ class RefundGroupTransactionService
             return $this->refundSingleGiftcard($buildSubject, $payment);
         }
 
-        $requestParams = $this->request->getParams();
+        $requestParams = (array)$this->request->getParams();
+        $nonGiftcardTransaction = $this->getNonGiftcardGroupTransaction($order);
+        if ($nonGiftcardTransaction) {
+            // Checked before any leg is refunded, so a giftcard is never paid out for a credit memo that stops
+            $this->assertOtherPaymentCovers(
+                $buildSubject,
+                $nonGiftcardTransaction,
+                $this->amountLeftToRefund - $this->plannedGiftcardRefund($order, $requestParams)
+            );
+        }
+
         if (!empty($requestParams['creditmemo']['buckaroo_already_paid'])) {
             // Admin backend flow: giftcard amounts are explicitly specified in the creditmemo form
             foreach ($requestParams['creditmemo']['buckaroo_already_paid'] as $transaction => $giftCardValue) {
@@ -337,20 +373,20 @@ class RefundGroupTransactionService
             $this->refundGiftcardTransactionsAutomatically($buildSubject, $order);
         }
 
-        if ($this->amountLeftToRefund >= 0.01 && $originalRefundAmount > $this->amountLeftToRefund) {
-            $nonGiftcardTransaction = $this->getNonGiftcardGroupTransaction($order);
+        // Only a mixed payment stores its other payment as a group transaction, and the order's own
+        // transaction key points at the giftcard, so the rest goes to that payment even when no
+        // giftcard is refunded (credit memo with the giftcard at 0, or the giftcard refunded before)
+        if ($this->amountLeftToRefund >= 0.01 && $nonGiftcardTransaction) {
+            $transactionMethod = strtolower($nonGiftcardTransaction->getData('servicecode'));
 
-            if ($nonGiftcardTransaction) {
-                $transactionMethod = strtolower($nonGiftcardTransaction->getData('servicecode'));
-
-                $this->refundRemainingAmount(
-                    $buildSubject,
-                    $transactionMethod,
-                    $this->amountLeftToRefund,
-                    $nonGiftcardTransaction->getData('transaction_id')
-                );
-                $this->amountLeftToRefund = 0;
-            }
+            $this->refundRemainingAmount(
+                $buildSubject,
+                $transactionMethod,
+                $this->amountLeftToRefund,
+                $nonGiftcardTransaction->getData('transaction_id'),
+                $nonGiftcardTransaction
+            );
+            $this->amountLeftToRefund = 0;
         }
 
         if ($this->amountLeftToRefund >= 0.01) {
@@ -397,11 +433,26 @@ class RefundGroupTransactionService
 
         $groupTransaction = $this->paymentGroupTransaction->getGroupTransactionByTrxId($transaction[0]);
 
+        if ($groupTransaction && $groupTransaction->getEntityId()) {
+            // Never credit more than is left on the transaction, e.g. after an earlier partial refund
+            $leftOnTransaction = (float)$groupTransaction->getData('amount')
+                - (float)$groupTransaction->getRefundedAmount();
+            $giftCardValue = min((float)$giftCardValue, max(0.0, $leftOnTransaction));
+        }
+
         if ($giftCardValue > 0 && $this->amountLeftToRefund > 0) {
             if ($this->amountLeftToRefund < $giftCardValue) {
                 $giftCardValue = $this->amountLeftToRefund;
             }
-            $this->amountLeftToRefund = $this->amountLeftToRefund - $giftCardValue;
+
+            // A refund of this leg that Buckaroo carried out in an attempt whose credit memo failed
+            $giftCardValue = $this->applyUnrecordedRefund($buildSubject, $transaction, (float)$giftCardValue, $groupTransaction);
+            if ($giftCardValue < 0.01) {
+                return;
+            }
+
+            // Round to cents: a float difference such as 10.01 - 10.00 is just under 0.01
+            $this->amountLeftToRefund = round($this->amountLeftToRefund - $giftCardValue, 2);
 
             $request = $this->requestDataBuilder->build($buildSubject);
             $request['payment_method'] = $transaction[1];
@@ -506,6 +557,11 @@ class RefundGroupTransactionService
         foreach ($groupTransactions as $transaction) {
             $servicecode = $transaction->getData('servicecode');
 
+            if (!$this->isSuccessful($transaction)) {
+                // A rejected giftcard or voucher attempt is stored too; there is nothing to refund
+                continue;
+            }
+
             if (!$this->isGiftcardService($servicecode)) {
                 // Skip non-giftcard transactions; they are handled by the primary refund flow
                 continue;
@@ -548,19 +604,20 @@ class RefundGroupTransactionService
      * Get the non-giftcard payment transaction from group_transaction table
      *
      * For mixed payments (giftcard + another method), multiple group transactions exist.
-     * This method finds and returns the non-giftcard transaction (e.g., ideal).
+     * This method finds and returns the non-giftcard transaction (e.g., ideal), also once it is
+     * fully refunded, so a later refund is stopped by the cap instead of going to the order's own key.
      *
      * @param Order $order
      * @return GroupTransaction|null Group transaction object or null if not found
      */
     private function getNonGiftcardGroupTransaction($order)
     {
-        $groupTransactions = $this->paymentGroupTransaction->getAnyGroupTransactionItems($order->getIncrementId());
+        $groupTransactions = $this->paymentGroupTransaction->getAllGroupTransactionItems($order->getIncrementId());
 
         foreach ($groupTransactions as $transaction) {
             $servicecode = $transaction->getData('servicecode');
-            // Check if servicecode is not a giftcard variant
-            if (!$this->isGiftcardService($servicecode)) {
+            // Check if servicecode is not a giftcard variant (and the payment succeeded)
+            if ($this->isSuccessful($transaction) && !$this->isGiftcardService($servicecode)) {
                 return $transaction;
             }
         }
@@ -583,14 +640,8 @@ class RefundGroupTransactionService
             return false;
         }
 
-        // Use the giftcard collection to check if this service code is a giftcard
-        // This is the same approach used in PaymentFee helper
-        $foundGiftcard = $this->giftcardCollection->getItemByColumnValue(
-            'servicecode',
-            $servicecode
-        );
-
-        return $foundGiftcard !== null;
+        // Giftcards and the voucher: both are refunded on their own group transaction
+        return $this->getPartialPaymentMethods()->isPartialPayment($servicecode);
     }
 
     /**
@@ -603,6 +654,7 @@ class RefundGroupTransactionService
      * @param string $paymentMethod Payment method code (e.g., 'ideal')
      * @param float $amount Amount to refund
      * @param string $originalTransactionKey Transaction key from group_transaction table
+     * @param GroupTransaction $groupTransaction The other payment's group transaction, to record the refund on
      *
      * @throws ClientException
      * @throws ConverterException
@@ -611,7 +663,8 @@ class RefundGroupTransactionService
         array $buildSubject,
         string $paymentMethod,
         float $amount,
-        string $originalTransactionKey
+        string $originalTransactionKey,
+        $groupTransaction
     ): void {
         if (!$originalTransactionKey) {
             $this->buckarooLog->addDebug(sprintf(
@@ -621,11 +674,23 @@ class RefundGroupTransactionService
             return;
         }
 
+        $remainder = $amount;
+
+        // A refund of this part that Buckaroo carried out in an attempt whose credit memo failed
+        $covered = min($amount, $this->takeUnrecordedRefund($buildSubject, $originalTransactionKey, $paymentMethod));
+        if ($covered >= 0.01) {
+            $amount -= $covered;
+            if ($amount < 0.01) {
+                $this->recordRefunded($buildSubject, $groupTransaction, $remainder);
+                return;
+            }
+        }
+
         // Build refund request with the correct payment method and transaction key
         $request = $this->requestDataBuilder->build($buildSubject);
         $request['payment_method'] = $paymentMethod;
         $request['name'] = $paymentMethod;
-        $request['amountCredit'] = $amount;
+        $request['amountCredit'] = $this->toTransactionCurrency($buildSubject, $amount);
         $request['originalTransactionKey'] = $originalTransactionKey;
 
         $transferO = $this->transferFactory->create($request);
@@ -635,6 +700,8 @@ class RefundGroupTransactionService
             $this->handler->handle($buildSubject, $response);
         }
 
+        $this->handlePendingApproval($buildSubject, $response, $paymentMethod);
+
         if (isset($response['object']) && $response['object']->isSuccess()) {
             $this->buckarooLog->addDebug(sprintf(
                 '[REFUND_REMAINING] | Refund successful | Method: %s | Amount: €%.2f | Status: %s',
@@ -642,6 +709,9 @@ class RefundGroupTransactionService
                 $amount,
                 $response['object']->getStatusCode()
             ));
+
+            // Recorded as for giftcards, so a later refund is checked against what is left
+            $this->recordRefunded($buildSubject, $groupTransaction, $remainder);
         } else {
             // Refund FAILED — throw exception to prevent credit memo creation
             $errorMessage = isset($response['object'])
@@ -664,6 +734,392 @@ class RefundGroupTransactionService
                 $errorMessage
             ));
         }
+    }
+
+    /**
+     * Stop when the rest of the refund is more than is left on the other payment of a mixed order
+     *
+     * The group transaction holds what Buckaroo charged (in the transaction currency) and what was refunded on it.
+     *
+     * @param array            $buildSubject
+     * @param GroupTransaction $groupTransaction
+     * @param float            $remainder in base currency
+     *
+     * @throws ClientException
+     */
+    private function assertOtherPaymentCovers(array $buildSubject, $groupTransaction, float $remainder): void
+    {
+        $requested = $this->toTransactionCurrency($buildSubject, $remainder);
+        $left = max(0.0, $this->getLeftOnTransaction($groupTransaction));
+        // Compared in whole cents, so float differences such as 10.01 - 10.00 do not count
+        if (round($requested * 100) <= round($left * 100)) {
+            return;
+        }
+
+        $servicecode = $groupTransaction->getServicecode();
+        $this->buckarooLog->addWarning(sprintf(
+            '[REFUND_REMAINING] | Refund stopped: %.2f asked on %s (%s), %.2f left on it',
+            $requested,
+            $servicecode,
+            $groupTransaction->getTransactionId(),
+            $left
+        ));
+
+        // A ClientException's message reaches the admin; GatewayCommand replaces any other one
+        throw new ClientException(__(
+            'The credit memo refunds %1 on %2, but only %3 is left on that payment. '
+            . 'Refund the rest on the giftcard or voucher, or lower the credit memo.',
+            sprintf('%.2f', $requested),
+            $servicecode,
+            sprintf('%.2f', $left)
+        ));
+    }
+
+    /**
+     * What the giftcard and voucher legs will refund in this request, worked out before anything is sent
+     *
+     * Each posted row (createRefundGroupRequest()) or, for API refunds, each successful giftcard
+     * (refundGiftcardTransactionsAutomatically()) takes at most what is left on it, and together
+     * they take at most the amount being refunded.
+     *
+     * @param Order $order
+     * @param array $requestParams
+     *
+     * @return float in base currency
+     */
+    private function plannedGiftcardRefund(Order $order, array $requestParams): float
+    {
+        $planned = 0.0;
+
+        if (!empty($requestParams['creditmemo']['buckaroo_already_paid'])) {
+            foreach ($requestParams['creditmemo']['buckaroo_already_paid'] as $transaction => $giftCardValue) {
+                $groupTransaction = $this->paymentGroupTransaction->getGroupTransactionByTrxId(
+                    explode('|', (string)$transaction)[0]
+                );
+                $value = (float)$giftCardValue;
+                if ($groupTransaction->getEntityId()) {
+                    $value = min($value, $this->getLeftOnTransaction($groupTransaction));
+                }
+                $planned += max(0.0, $value);
+            }
+        } else {
+            $items = $this->paymentGroupTransaction->getAnyGroupTransactionItems($order->getIncrementId());
+            foreach ($items as $transaction) {
+                if ($this->isSuccessful($transaction) && $this->isGiftcardService($transaction->getServicecode())) {
+                    $planned += max(0.0, $this->getLeftOnTransaction($transaction));
+                }
+            }
+        }
+
+        return min($planned, $this->amountLeftToRefund);
+    }
+
+    /**
+     * Amount charged on a group transaction minus what was refunded on it
+     *
+     * @param GroupTransaction $groupTransaction
+     *
+     * @return float
+     */
+    private function getLeftOnTransaction($groupTransaction): float
+    {
+        return $groupTransaction->getAmount() - $groupTransaction->getRefundedAmount();
+    }
+
+    /**
+     * Add a refund of the other payment to its group transaction, in the currency it was charged in
+     *
+     * @param array            $buildSubject
+     * @param GroupTransaction $groupTransaction
+     * @param float            $baseAmount
+     */
+    private function recordRefunded(array $buildSubject, $groupTransaction, float $baseAmount): void
+    {
+        $groupTransaction->setRefundedAmount(
+            $groupTransaction->getRefundedAmount() + $this->toTransactionCurrency($buildSubject, $baseAmount)
+        );
+        $this->groupTransactionResource->save($groupTransaction);
+    }
+
+    /**
+     * The remainder in the currency the order was paid in
+     *
+     * Refunds are tracked in base currency, like the amount the regular refund command converts
+     * in AmountCreditDataBuilder::setRefundAmount(): convert by the order's rate only when the
+     * payment was made in the order currency and that differs from the base currency.
+     *
+     * @param array $buildSubject
+     * @param float $baseAmount
+     *
+     * @return float
+     */
+    private function toTransactionCurrency(array $buildSubject, float $baseAmount): float
+    {
+        $paymentDO = SubjectReader::readPayment($buildSubject);
+        $order = $paymentDO->getOrder()->getOrder();
+        if ($order->getOrderCurrencyCode() == $order->getBaseCurrencyCode()) {
+            return $baseAmount;
+        }
+
+        $transactionCurrency = $this->getTransactionCurrencyResolver()->resolve(
+            $order,
+            $paymentDO->getPayment()->getMethodInstance()
+        );
+        if ($transactionCurrency != $order->getOrderCurrencyCode()) {
+            return $baseAmount;
+        }
+
+        return round($baseAmount * $order->getBaseToOrderRate(), 2);
+    }
+
+    /**
+     * A refund Buckaroo holds for approval (794): recorded as the regular refund command does
+     *
+     * RefundPendingApprovalValidator stores the pending refund and adds the order comment;
+     * its message stops the credit memo until the refund is approved in Plaza.
+     *
+     * @param array  $buildSubject
+     * @param array  $response
+     * @param string $paymentMethod
+     *
+     * @throws ClientException
+     */
+    private function handlePendingApproval(array $buildSubject, array $response, string $paymentMethod): void
+    {
+        if (!isset($response['object'])
+            || $response['object']->getStatusCode() !== BuckarooStatusCode::PENDING_APPROVAL
+        ) {
+            return;
+        }
+
+        $result = $this->getPendingApprovalValidator()->validate([
+            'payment'  => SubjectReader::readPayment($buildSubject),
+            'response' => $response,
+        ]);
+        if ($result->isValid()) {
+            return;
+        }
+
+        $this->buckarooLog->addDebug(sprintf(
+            '[REFUND_REMAINING] | Refund waits for approval in Plaza | Method: %s',
+            $paymentMethod
+        ));
+
+        throw new ClientException(__((string)($result->getFailsDescription()[0] ?? '')));
+    }
+
+    /**
+     * Currency resolver, also for instances built without one
+     *
+     * @return TransactionCurrencyResolver
+     */
+    private function getTransactionCurrencyResolver(): TransactionCurrencyResolver
+    {
+        if ($this->transactionCurrencyResolver === null) {
+            $this->transactionCurrencyResolver = ObjectManager::getInstance()->get(TransactionCurrencyResolver::class);
+        }
+
+        return $this->transactionCurrencyResolver;
+    }
+
+    /**
+     * Pending-approval validator, also for instances built without one
+     *
+     * @return RefundPendingApprovalValidator
+     */
+    private function getPendingApprovalValidator(): RefundPendingApprovalValidator
+    {
+        if ($this->pendingApprovalValidator === null) {
+            $this->pendingApprovalValidator = ObjectManager::getInstance()->get(RefundPendingApprovalValidator::class);
+        }
+
+        return $this->pendingApprovalValidator;
+    }
+
+    /**
+     * Count a refund Buckaroo already carried out on this leg toward this refund, and record it
+     *
+     * @param array      $buildSubject
+     * @param array      $transaction   [key, service code, amount]
+     * @param float      $giftCardValue
+     * @param mixed      $groupTransaction
+     *
+     * @return float what is left to refund on the leg
+     */
+    private function applyUnrecordedRefund(
+        array $buildSubject,
+        array $transaction,
+        float $giftCardValue,
+        $groupTransaction
+    ): float {
+        $covered = min($giftCardValue, $this->takeUnrecordedRefund($buildSubject, $transaction[0], $transaction[1]));
+        if ($covered < 0.01) {
+            return $giftCardValue;
+        }
+
+        $this->amountLeftToRefund = round($this->amountLeftToRefund - $covered, 2);
+        if ($groupTransaction && $groupTransaction->getEntityId()) {
+            $groupTransaction->setRefundedAmount($groupTransaction->getRefundedAmount() + $covered);
+            $this->groupTransactionResource->save($groupTransaction);
+        }
+
+        return $giftCardValue - $covered;
+    }
+
+    /**
+     * Amount Buckaroo refunded on a transaction that no credit memo accounts for, taken once per request
+     *
+     * A refund whose credit memo failed (or whose answer was lost) rolls back what Magento recorded, but
+     * Buckaroo already paid it out. Such refunds are newer than the order's last credit memo; counting them
+     * as part of this refund keeps a retry from paying the customer twice.
+     *
+     * @param array  $buildSubject
+     * @param string $transactionKey
+     * @param string $paymentMethod
+     *
+     * @return float
+     */
+    private function takeUnrecordedRefund(array $buildSubject, string $transactionKey, string $paymentMethod): float
+    {
+        if (isset($this->unrecordedRefundsTaken[$transactionKey])) {
+            return 0.0;
+        }
+        $this->unrecordedRefundsTaken[$transactionKey] = true;
+
+        try {
+            $order = SubjectReader::readPayment($buildSubject)->getOrder()->getOrder();
+            $lastCreditmemo = $this->getLastCreditmemoTime($order);
+            // Without a credit memo no refund is recorded at all
+            $since = $lastCreditmemo === 0 ? 0 : $lastCreditmemo + self::UNRECORDED_REFUND_TOLERANCE;
+            $unrecorded = $this->sumRefundsSince($order, $transactionKey, $paymentMethod, $since);
+        } catch (\Throwable $e) {
+            $this->buckarooLog->addError(sprintf(
+                '[REFUND] | Could not check earlier refunds of %s: %s',
+                $transactionKey,
+                $e->getMessage()
+            ));
+            return 0.0;
+        }
+
+        if ($unrecorded >= 0.01) {
+            $this->buckarooLog->addDebug(sprintf(
+                '[REFUND] | %s already refunded €%.2f that no credit memo records: counted, not refunded again',
+                $transactionKey,
+                $unrecorded
+            ));
+        }
+
+        return round($unrecorded, 2);
+    }
+
+    /**
+     * Successful Buckaroo refunds of a transaction made after $since
+     *
+     * @param Order  $order
+     * @param string $transactionKey
+     * @param string $paymentMethod
+     * @param int    $since
+     *
+     * @throws \Throwable
+     *
+     * @return float
+     */
+    private function sumRefundsSince(Order $order, string $transactionKey, string $paymentMethod, int $since): float
+    {
+        $adapter = ObjectManager::getInstance()->get(SdkAdapter::class);
+        $storeId = (int)$order->getStoreId();
+        // The environment the leg refunds go to (see StoreIdDataBuilder)
+        $payment = $order->getPayment();
+        $wasTest = $payment ? (new TransactionMode())->wasTest($payment) : null;
+
+        // Refunds point back to the transaction they refund; the original does not always list them
+        $candidates = [];
+        $listedTransactions = $adapter->getTransactionsByInvoice(
+            $paymentMethod,
+            $storeId,
+            (string)$order->getIncrementId(),
+            $wasTest
+        );
+        foreach ($listedTransactions as $listed) {
+            $candidates[$listed['key']] = true;
+        }
+        $original = $adapter->getTransactionStatus($paymentMethod, $storeId, $transactionKey, $wasTest);
+        foreach ((array)$original->get('RelatedTransactions') as $related) {
+            if (!empty($related['RelatedTransactionKey'])) {
+                $candidates[(string)$related['RelatedTransactionKey']] = true;
+            }
+        }
+        unset($candidates[$transactionKey]);
+
+        $sum = 0.0;
+        foreach (array_keys($candidates) as $candidateKey) {
+            $refund = $adapter->getTransactionStatus($paymentMethod, $storeId, (string)$candidateKey, $wasTest);
+            if ($this->isRefundOf($refund, $transactionKey)
+                && (int)$refund->getStatusCode() === 190
+                && $this->getBuckarooTime($refund) > $since
+            ) {
+                $sum += (float)$refund->get('AmountCredit');
+            }
+        }
+
+        return $sum;
+    }
+
+    /**
+     * Unix time of a Buckaroo transaction status (Buckaroo reports Dutch local time)
+     *
+     * @param \Buckaroo\Transaction\Response\TransactionResponse $transaction
+     *
+     * @return int
+     */
+    private function getBuckarooTime($transaction): int
+    {
+        $status = (array)$transaction->get('Status');
+        if (empty($status['DateTime'])) {
+            return 0;
+        }
+
+        return (new \DateTimeImmutable((string)$status['DateTime'], new \DateTimeZone('Europe/Amsterdam')))
+            ->getTimestamp();
+    }
+
+    /**
+     * Is refund of
+     *
+     * @param \Buckaroo\Transaction\Response\TransactionResponse $candidate
+     * @param string                                             $originalKey
+     *
+     * @return bool
+     */
+    private function isRefundOf($candidate, string $originalKey): bool
+    {
+        foreach ((array)$candidate->get('RelatedTransactions') as $related) {
+            if (strcasecmp((string)($related['RelationType'] ?? ''), 'refund') === 0
+                && strcasecmp((string)($related['RelatedTransactionKey'] ?? ''), $originalKey) === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Get last creditmemo time
+     *
+     * @param Order $order
+     *
+     * @return int unix time of the newest credit memo, 0 when there is none
+     */
+    private function getLastCreditmemoTime(Order $order): int
+    {
+        $latest = '';
+        foreach ($order->getCreditmemosCollection() ?: [] as $creditmemo) {
+            if ((string)$creditmemo->getCreatedAt() > $latest) {
+                $latest = (string)$creditmemo->getCreatedAt();
+            }
+        }
+
+        return $latest === '' ? 0 : (new \DateTimeImmutable($latest, new \DateTimeZone('UTC')))->getTimestamp();
     }
 
     /**
@@ -711,5 +1167,31 @@ class RefundGroupTransactionService
             $logContext,
             $order->getIncrementId()
         ));
+    }
+
+    /**
+     * Giftcards and the voucher, built from the giftcard collection this class already has
+     *
+     * @return PartialPaymentMethods
+     */
+    private function getPartialPaymentMethods(): PartialPaymentMethods
+    {
+        if ($this->partialPaymentMethods === null) {
+            $this->partialPaymentMethods = new PartialPaymentMethods($this->giftcardCollection);
+        }
+
+        return $this->partialPaymentMethods;
+    }
+
+    /**
+     * Whether the group transaction is a successful payment (failed attempts are stored as well)
+     *
+     * @param GroupTransaction $transaction
+     *
+     * @return bool
+     */
+    private function isSuccessful($transaction): bool
+    {
+        return (int)$transaction->getData('status') === BuckarooStatusCode::SUCCESS;
     }
 }

@@ -1,20 +1,13 @@
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 /*browser:true*/
 /*global define*/
@@ -61,17 +54,23 @@ define(
                     template: 'Buckaroo_Magento2/payment/default'
                 },
 
+                // Stay on the checkout while the customer pays on the terminal; checkOrderState redirects
+                redirectAfterPlaceOrder: false,
+
                 afterPlaceOrder: function () {
                     var response = window.checkoutConfig.payment.buckaroo.responseData;
+                    var orderId;
+
                     checkoutCommon.redirectHandle(response);
-                    if (typeof response.Order !== "undefined") {
+                    orderId = response && (response.Order || response.order_number);
+                    if (orderId) {
                         alert({
                             title: $t('Follow the instructions on the payment terminal'),
                             content: $t('Your order will be completed as soon as payment has been made'),
                             actions: {always: function (){} }
                         });
                         var interval = setInterval(function () {
-                            checkOrderState(response.Order, interval);
+                            checkOrderState(orderId, interval);
                         },3000);
                     }
                 },

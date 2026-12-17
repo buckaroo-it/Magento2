@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="72" viewBox="0 0 96 72">
+  <defs><clipPath id="card"><rect x="1" y="1" width="94" height="70" rx="5"/></clipPath>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#DCC58A"/><stop offset="1" stop-color="#A98B43"/></linearGradient>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect x="1" y="1" width="94" height="70" rx="5" fill="#FFFEFA"/>
+    <g fill="none" stroke="#C1A04F" stroke-width=".65" opacity=".9">
+      <path d="M-5 9 L12 0 L29 9 L29 28 L12 38 L-5 28Z M29 9 L46 0 L63 9 L63 28 L46 38 L29 28Z M63 9 L80 0 L97 9 L97 28 L80 38 L63 28Z"/>
+      <path d="M-5 45 L12 35 L29 45 L29 64 L12 74 L-5 64Z M63 45 L80 35 L97 45 L97 64 L80 74 L63 64Z"/>
+    </g>
+    <path d="M48 9 L62 17 L62 33 L48 41 L34 33 L34 17Z" fill="url(#gold)"/>
+    <text x="48" y="30" text-anchor="middle" fill="#FFFFFF" font-family="Arial,sans-serif" font-weight="700" font-size="15">W</text>
+    <text x="48" y="52" text-anchor="middle" fill="#111111" font-family="Georgia,serif" font-weight="700" font-size="11.5" letter-spacing="-.45">winkelcheque</text>
+    <text x="48" y="60.5" text-anchor="middle" fill="#B18E3D" font-family="Arial,sans-serif" font-size="5.6">de keuze is aan jou</text>
+    <path d="M19 66 H37 M59 66 H77" stroke="#C1A04F" stroke-width=".7"/>
+    <path d="M48 62.5 C45 62.5 44.5 66 48 69 C51.5 66 51 62.5 48 62.5Z" fill="#C1A04F"/>
+  </g>
+  <rect x="1" y="1" width="94" height="70" rx="5" fill="none" stroke="#E4D9BD" stroke-width=".5"/>
+</svg>

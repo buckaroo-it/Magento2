@@ -1,31 +1,27 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Model\Push;
 
+use Buckaroo\Magento2\Helper\StoreId;
 use Buckaroo\Magento2\Api\Data\PushRequestInterface;
 use Buckaroo\Magento2\Exception as BuckarooException;
+use Buckaroo\Magento2\Service\Order\CancelGuard;
 use Buckaroo\Magento2\Helper\Data;
 use Buckaroo\Magento2\Helper\PaymentGroupTransaction;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
+use Buckaroo\Magento2\Logging\LogSanitizer;
 use Buckaroo\Magento2\Model\BuckarooStatusCode;
 use Buckaroo\Magento2\Model\Config\Source\InvoiceHandlingOptions;
 use Buckaroo\Magento2\Model\ConfigProvider\Account;
@@ -63,6 +59,7 @@ use Magento\Sales\Model\Order\Invoice;
 use Magento\Sales\Model\Order\Payment;
 use Magento\Sales\Model\Order\Payment as OrderPayment;
 use Magento\Sales\Model\Order\Payment\Transaction;
+use Buckaroo\Magento2\Model\PartialPayment\PartialPaymentMethods;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
@@ -168,6 +165,11 @@ class DefaultProcessor implements PushProcessorInterface
      * @var GiftcardCollection
      */
     private $giftcardCollection;
+
+    /**
+     * @var PartialPaymentMethods|null
+     */
+    private $partialPaymentMethods;
 
     /**
      * Temporary storage for single giftcard payment info to apply before final save
@@ -300,6 +302,13 @@ class DefaultProcessor implements PushProcessorInterface
     }
 
     /**
+     * Received status entry stored by the current push (see rememberRecordedTransactionStatus())
+     *
+     * @var array|null
+     */
+    private $recordedTransactionStatus = null;
+
+    /**
      * Process push notification from payment provider
      *
      * @param PushRequestInterface $pushRequest
@@ -318,7 +327,7 @@ class DefaultProcessor implements PushProcessorInterface
 
         // Check Push Duplicates
         if ($this->receivePushCheckDuplicates()) {
-            throw new BuckarooException(__('Skipped handling this push, duplicate'));
+            return $this->acknowledgeDuplicatePush();
         }
 
         // Check if the order can be updated
@@ -402,9 +411,15 @@ class DefaultProcessor implements PushProcessorInterface
      */
     protected function initializeFields(PushRequestInterface $pushRequest): void
     {
+        $this->recordedTransactionStatus = null;
         $this->pushRequest = $pushRequest;
         $this->order = $this->orderRequestService->getOrderByRequest();
         $this->payment = $this->order->getPayment();
+
+        if ($this->payment && $this->payment->getAdditionalInformation(CancelGuard::OUTCOME_UNKNOWN)) {
+            // Buckaroo reports on the transaction: its outcome is no longer unknown
+            $this->payment->unsAdditionalInformation(CancelGuard::OUTCOME_UNKNOWN);
+        }
     }
 
     /**
@@ -416,6 +431,10 @@ class DefaultProcessor implements PushProcessorInterface
      */
     protected function skipPush(): bool
     {
+        if ($this->isRejectedPartialPaymentAttempt()) {
+            return $this->acknowledgeRejectedPartialPaymentAttempt();
+        }
+
         // Skip Push based on specific condition
         if ($this->skipSpecificTypesOfRequsts()) {
             return true;
@@ -553,6 +572,57 @@ class DefaultProcessor implements PushProcessorInterface
     }
 
     /**
+     * Acknowledge a push that was already processed.
+     *
+     * Answering with an error makes Buckaroo retry the push (up to 10 times), so a duplicate is confirmed with
+     * a success response instead. The push can still carry data that was not known at the first delivery
+     * (e.g. the account holder name after a bank reconciliation), so the stored details are refreshed.
+     *
+     * @return bool
+     */
+    protected function acknowledgeDuplicatePush(): bool
+    {
+        $this->logger->addDebug('[' . __METHOD__ . ':' . __LINE__ . '] - Duplicate push acknowledged');
+
+        try {
+            $this->refreshStoredTransactionDetails();
+        } catch (\Throwable $exception) {
+            $this->logger->addError(sprintf(
+                '[%s:%s] - Could not refresh the transaction details of a duplicate push: %s',
+                __METHOD__,
+                __LINE__,
+                $exception->getMessage()
+            ));
+        }
+
+        return true;
+    }
+
+    /**
+     * Store the details of a duplicate push when they differ from what is already saved for the transaction.
+     *
+     * @throws LocalizedException
+     * @return void
+     */
+    private function refreshStoredTransactionDetails(): void
+    {
+        $transactionKey = (string)$this->pushRequest->getTransactions();
+        if ($transactionKey === '' || !$this->payment) {
+            return;
+        }
+
+        $rawInfo = $this->helper->getTransactionAdditionalInfo($this->pushRequest->getData());
+        $rawDetails = $this->payment->getAdditionalInformation(Transaction::RAW_DETAILS) ?: [];
+        if (($rawDetails[$transactionKey] ?? null) === $rawInfo) {
+            return;
+        }
+
+        $rawDetails[$transactionKey] = $rawInfo;
+        $this->payment->setAdditionalInformation(Transaction::RAW_DETAILS, $rawDetails);
+        $this->paymentRepository->save($this->payment);
+    }
+
+    /**
      * Check for duplicate transaction pushes from Buckaroo and update the payment transaction statuses accordingly.
      *
      * @param int|null    $receivedStatusCode
@@ -605,6 +675,7 @@ class DefaultProcessor implements PushProcessorInterface
                 return true;
             }
             if ($save) {
+                $this->rememberRecordedTransactionStatus();
                 $this->setReceivedTransactionStatuses();
                 $this->paymentRepository->save($this->payment);
             }
@@ -630,10 +701,10 @@ class DefaultProcessor implements PushProcessorInterface
             '[%s:%s] - Check for duplicate transaction pushes | order: %s',
             __METHOD__,
             __LINE__,
-            var_export([
+            LogSanitizer::export([
                 'receivedTrxStatuses' => $receivedTrxStatuses,
                 'receivedStatusCode' => $receivedStatusCode
-            ], true)
+            ])
         ));
 
         if (!$receivedTrxStatuses || !is_array($receivedTrxStatuses) || !isset($receivedTrxStatuses[$trxId])) {
@@ -663,6 +734,41 @@ class DefaultProcessor implements PushProcessorInterface
         }
 
         return false;
+    }
+
+    /**
+     * Remember the received status entry this push is about to store, and the value it replaces
+     *
+     * Model\Push puts the entry back when applying the push fails, so Buckaroo's retry is not taken for a duplicate.
+     *
+     * @return void
+     */
+    private function rememberRecordedTransactionStatus(): void
+    {
+        $transactionKey = (string)$this->pushRequest->getTransactions();
+        if ($transactionKey === '' || empty($this->pushRequest->getStatusCode())) {
+            return;
+        }
+
+        $statuses = $this->payment->getAdditionalInformation(self::BUCKAROO_RECEIVED_TRANSACTIONS_STATUSES);
+        $statuses = is_array($statuses) ? $statuses : [];
+
+        $this->recordedTransactionStatus = [
+            'payment_id'      => (int)$this->payment->getId(),
+            'transaction_key' => $transactionKey,
+            'had_previous'    => array_key_exists($transactionKey, $statuses),
+            'previous'        => $statuses[$transactionKey] ?? null,
+        ];
+    }
+
+    /**
+     * The received status entry stored by the current push, if any
+     *
+     * @return array|null payment_id, transaction_key, had_previous, previous
+     */
+    public function getRecordedTransactionStatus(): ?array
+    {
+        return $this->recordedTransactionStatus;
     }
 
     /**
@@ -744,8 +850,8 @@ class DefaultProcessor implements PushProcessorInterface
      */
     private function shouldReactivateCanceledOrder(): bool
     {
+        // Any status of the cancelled state: shops use their own cancelled or "payment failed" statuses
         if (($this->order->getState() !== Order::STATE_CANCELED)
-            || ($this->order->getStatus() !== Order::STATE_CANCELED)
             || ($this->pushTransactionType->getStatusKey() !== 'BUCKAROO_MAGENTO2_STATUSCODE_SUCCESS')
             || $this->pushRequest->getRelatedtransactionPartialpayment() != null
             || $this->payment->getAdditionalInformation('buckaroo_order_reactivated')
@@ -1108,7 +1214,20 @@ class DefaultProcessor implements PushProcessorInterface
         }
 
         // Fall back to general account config if method-specific setting not configured
-        return $this->configAccount->getInvoiceHandling();
+        return $this->configAccount->getInvoiceHandling($this->getOrderStoreId());
+    }
+
+    /**
+     * Get the store of the order being pushed, for scoping configuration reads.
+     *
+     * A push runs on the REST route without a store code, so the ambient store is the default
+     * store view. Every configuration read in a processor has to be given this instead.
+     *
+     * @return int|null
+     */
+    protected function getOrderStoreId(): ?int
+    {
+        return $this->order !== null ? StoreId::normalize($this->order->getStoreId()) : null;
     }
 
     /**
@@ -1143,9 +1262,11 @@ class DefaultProcessor implements PushProcessorInterface
 
         $this->recordCaptureWithoutInvoice($payment, $captureAmount);
 
-        $description = 'Capture status : <strong>' . $message . '</strong><br/>'
-            . 'Total amount of ' . $this->formatCommentAmount($amount, $amountCurrency)
-            . ' has been captured. Invoice will be created on shipment.';
+        $description = __('Capture status: %1', '<strong>' . __($message) . '</strong>') . '<br/>'
+            . __(
+                'Total amount of %1 has been captured. Invoice will be created on shipment.',
+                $this->formatCommentAmount($amount, $amountCurrency)
+            );
 
         $this->orderRequestService->updateOrderStatus(
             Order::STATE_PROCESSING,
@@ -1344,6 +1465,87 @@ class DefaultProcessor implements PushProcessorInterface
     {
         return $this->isGroupTransactionPart()
             || (bool)$this->pushRequest->getRelatedtransactionPartialpayment();
+    }
+
+    /**
+     * Whether this push reports a voucher or giftcard that the gateway refused when it was applied
+     *
+     * Applying a voucher or giftcard in the checkout creates a transaction for the cart amount with
+     * the reserved order number as invoice number, also when the gateway refuses it straight away
+     * (unknown code, no balance). The shop stores that refused attempt as a group transaction without
+     * a partial payment relation and with the failed status. Its failed push can arrive, or be retried,
+     * after the order was placed and paid with other vouchers or methods; it says nothing about that
+     * order's payment.
+     *
+     * @return bool
+     */
+    protected function isRejectedPartialPaymentAttempt(): bool
+    {
+        if (!in_array(
+            $this->pushTransactionType->getStatusKey(),
+            $this->buckarooStatusCode->getFailedStatuses(),
+            true
+        )) {
+            return false;
+        }
+
+        $transactionKey = $this->pushRequest->getTransactions();
+        if (empty($transactionKey) || !empty($this->pushRequest->getRelatedtransactionPartialpayment())) {
+            return false;
+        }
+
+        if ($this->payment !== null
+            && $transactionKey === $this->payment->getAdditionalInformation(
+                BuckarooAdapter::BUCKAROO_ORIGINAL_TRANSACTION_KEY_KEY
+            )
+        ) {
+            return false;
+        }
+
+        return $this->isRefusedPartialPaymentRecord(
+            $this->groupTransaction->getGroupTransactionByTrxId($transactionKey)
+        );
+    }
+
+    /**
+     * Whether the stored group transaction is a voucher or giftcard the gateway refused when applied
+     *
+     * A part of a split payment is stored with the partialpayment relation, and a voucher or giftcard
+     * that paid the whole cart is stored with the success status; neither is a refused attempt.
+     *
+     * @param mixed $record
+     *
+     * @return bool
+     */
+    private function isRefusedPartialPaymentRecord($record): bool
+    {
+        return $record instanceof GroupTransaction
+            && $record->getEntityId()
+            && $record->getType() !== 'partialpayment'
+            && (int)$record->getData('status') !== BuckarooStatusCode::SUCCESS
+            && $this->getPartialPaymentMethods()->isPartialPayment((string)$record->getData('servicecode'));
+    }
+
+    /**
+     * Confirm the push of a refused voucher or giftcard attempt without changing the order
+     *
+     * Answering with an error makes Buckaroo retry the push, so it is confirmed instead.
+     *
+     * @return bool
+     */
+    protected function acknowledgeRejectedPartialPaymentAttempt(): bool
+    {
+        $this->logger->addDebug(sprintf(
+            '[%s:%s] - Push of a refused partial payment attempt acknowledged without changing the order'
+            . ' | Order: %s | Transaction: %s | Status: %s',
+            __METHOD__,
+            __LINE__,
+            $this->order->getIncrementId(),
+            $this->pushRequest->getTransactions(),
+            $this->pushRequest->getStatusCode()
+        ));
+
+        return true;
     }
 
     /**
@@ -1593,6 +1795,15 @@ class DefaultProcessor implements PushProcessorInterface
     {
         $succeeded = $this->applySucceededPush($newStatus, $message);
 
+        if (!$succeeded && !$this->order->hasInvoices() && (float)$this->order->getTotalPaid() < 0.01) {
+            // Nothing was recorded for a payment Buckaroo reports as successful (for example the order was
+            // cancelled meanwhile). Refuse the push so Buckaroo sends it again instead of it being lost.
+            throw new BuckarooException(__(
+                'The successful payment for order %1 could not be applied yet, send the push again later',
+                $this->order->getIncrementId()
+            ));
+        }
+
         if ($succeeded) {
             // Sent last on purpose: the order email is gated on the order's state, so it has to see
             // the state this push settled on rather than an in-progress one.
@@ -1622,7 +1833,7 @@ class DefaultProcessor implements PushProcessorInterface
             '[%s:%s] - Process the successful push response from Buckaroo | newStatus: %s',
             __METHOD__,
             __LINE__,
-            var_export($newStatus, true)
+            LogSanitizer::export($newStatus)
         ));
 
         $this->setBuckarooReservationNumber();
@@ -1659,9 +1870,8 @@ class DefaultProcessor implements PushProcessorInterface
                 return $this->handleCaptureWithDeferredInvoicing($amount, $message, $newStatus, $amountCurrency);
             }
 
-            $description = 'Capture status : <strong>' . $message . '</strong><br/>'
-                . 'Total amount of ' . $this->formatCommentAmount($amount, $amountCurrency)
-                . ' has been captured.';
+            $description = __('Capture status: %1', '<strong>' . __($message) . '</strong>') . '<br/>'
+                . __('Total amount of %1 has been captured.', $this->formatCommentAmount($amount, $amountCurrency));
 
             if (!$this->saveInvoice()) {
                 $this->logger->addDebug(sprintf('[%s:%s] - CAPTURE_INVOICE_FAILED', __METHOD__, __LINE__));
@@ -1702,10 +1912,11 @@ class DefaultProcessor implements PushProcessorInterface
         // payment flagged, so the order must not move to processing.
         if ($this->payment->getIsFraudDetected()) {
             return $this->keepOrderInPaymentReview(
-                'Payment status : <strong>' . $message . '</strong><br/>'
-                . 'The received amount of '
-                . $this->formatCommentAmount((float)$this->pushRequest->getAmount(), $this->getPaymentCurrencyCode())
-                . ' does not settle the order. The order is held for review.'
+                __('Payment Push Status: %1', '<strong>' . __($message) . '</strong>') . '<br/>'
+                . __(
+                    'The received amount of %1 does not settle the order. The order is held for review.',
+                    $this->formatCommentAmount((float)$this->pushRequest->getAmount(), $this->getPaymentCurrencyCode())
+                )
             );
         }
 
@@ -1729,7 +1940,7 @@ class DefaultProcessor implements PushProcessorInterface
      *
      * @return bool
      */
-    private function keepOrderInPaymentReview(string $description): bool
+    protected function keepOrderInPaymentReview(string $description): bool
     {
         $this->logger->addDebug(sprintf(
             '[%s:%s] - FRAUD_DETECTED - keeping order in payment review | order: %s',
@@ -1793,7 +2004,7 @@ class DefaultProcessor implements PushProcessorInterface
                 '[%s:%s] - Process succeeded push authorization | paymentMethod: %s',
                 __METHOD__,
                 __LINE__,
-                var_export($this->payment->getMethod(), true)
+                LogSanitizer::export($this->payment->getMethod())
             ));
 
             // Persisted by the updateOrderStatus save that follows in processSucceededPush
@@ -1900,18 +2111,67 @@ class DefaultProcessor implements PushProcessorInterface
      */
     protected function resolveCaptureNotificationAmount(): float
     {
-        $isSameCurrency = (bool)$this->payment->isSameCurrency();
         $capturedAmount = $this->pushRequest->getAmount();
 
-        if ($isSameCurrency && !empty($capturedAmount)) {
+        // A push without a positive amount does not settle anything
+        if (!is_numeric($capturedAmount) || $capturedAmount <= 0) {
+            $this->logger->addDebug(sprintf(
+                '[%s:%s] - Push carries no positive amount | order: %s | amount: %s',
+                __METHOD__,
+                __LINE__,
+                $this->order->getIncrementId(),
+                LogSanitizer::export($capturedAmount)
+            ));
+
+            return 0.0;
+        }
+
+        if ($this->payment->isSameCurrency()) {
             return $this->toBaseCurrencyAmount((float)$capturedAmount);
         }
 
-        if ($isSameCurrency && $this->payment->isCaptureFinal($this->order->getGrandTotal())) {
-            return (float)$this->order->getGrandTotal();
+        return (float)$this->order->getBaseTotalDue();
+    }
+
+    /**
+     * Flag the payment for review when a collected payment does not settle the order
+     *
+     * With the invoice created on shipment no capture is registered yet, so the amount check Magento does on
+     * registerCaptureNotification() does not run. The same check is applied here.
+     *
+     * @return void
+     */
+    protected function flagPaymentThatDoesNotSettleTheOrder(): void
+    {
+        if (!$this->checksSettlementOnShipment()) {
+            return;
         }
 
-        return (float)$this->order->getBaseTotalDue();
+        $amount = $this->resolveCaptureNotificationAmount();
+        if ($this->payment->isCaptureFinal($amount)) {
+            return;
+        }
+
+        $this->logger->addDebug(sprintf(
+            '[%s:%s] - Payment does not settle the order, invoice on shipment | order: %s | amount: %s',
+            __METHOD__,
+            __LINE__,
+            $this->order->getIncrementId(),
+            $amount
+        ));
+        $this->payment->setIsFraudDetected(true);
+    }
+
+    /**
+     * Whether a payment is checked against the order total when the invoice is created on shipment
+     *
+     * An authorization is not: it is captured, for the invoiced amount, when the order is shipped.
+     *
+     * @return bool
+     */
+    protected function checksSettlementOnShipment(): bool
+    {
+        return $this->payment->getMethodInstance()->getConfigData('payment_action') !== 'authorize';
     }
 
     /**
@@ -1925,7 +2185,7 @@ class DefaultProcessor implements PushProcessorInterface
      *
      * @return float
      */
-    private function toBaseCurrencyAmount(float $amount): float
+    protected function toBaseCurrencyAmount(float $amount): float
     {
         $currency = strtoupper((string)$this->pushRequest->getCurrency());
         $baseCurrency = strtoupper((string)$this->order->getBaseCurrencyCode());
@@ -1987,6 +2247,7 @@ class DefaultProcessor implements PushProcessorInterface
                 InvoiceHandlingOptions::INVOICE_HANDLING,
                 InvoiceHandlingOptions::SHIPMENT
             );
+            $this->flagPaymentThatDoesNotSettleTheOrder();
             $this->paymentRepository->save($this->payment);
             return true;
         }
@@ -2169,7 +2430,7 @@ class DefaultProcessor implements PushProcessorInterface
             '[%s:%s] - Process the failed push response from Buckaroo | newStatus: %s',
             __METHOD__,
             __LINE__,
-            var_export($newStatus, true)
+            LogSanitizer::export($newStatus)
         ));
 
         if ($this->order->getState() === Order::STATE_PROCESSING) {
@@ -2187,10 +2448,10 @@ class DefaultProcessor implements PushProcessorInterface
             return false;
         }
 
-        $description = 'Payment status : ' . $message;
+        $description = (string)__('Payment Push Status: %1', __($message));
 
         if (!empty($this->pushRequest->getServiceAntifraudAction())) {
-            $description .= $this->pushRequest->getServiceAntifraudAction() .
+            $description .= ' ' . $this->pushRequest->getServiceAntifraudAction() .
                 ' ' . $this->pushRequest->getServiceAntifraudCheck() .
                 ' ' . $this->pushRequest->getServiceAntifraudDetails();
         }
@@ -2272,17 +2533,39 @@ class DefaultProcessor implements PushProcessorInterface
                     __LINE__,
                     $th->getMessage()
                 ));
+
+                // Answer with an error so Buckaroo retries, unless the order did get canceled and only a later
+                // step (history comment, giftcard refund, status) failed: a retry would find it canceled anyway
+                if (!$this->isOrderCanceledAfterError()) {
+                    throw $th;
+                }
             }
 
             return true;
         }
 
         // Add clear failure message to order history
-        $this->order->addCommentToStatusHistory('Payment failed: ' . $message);
+        $this->order->addCommentToStatusHistory((string)__('Payment failed: %1', __($message)));
 
         $this->orderRequestService->updateOrderStatus(Order::STATE_CANCELED, $newStatus, $description);
 
         return true;
+    }
+
+    /**
+     * Re-read the order after a failed cancel and tell whether it is canceled
+     *
+     * @return bool
+     */
+    private function isOrderCanceledAfterError(): bool
+    {
+        try {
+            $this->orderRequestService->loadOrder();
+        } catch (\Throwable $th) {
+            return false;
+        }
+
+        return $this->order->getState() === Order::STATE_CANCELED;
     }
 
     /**
@@ -2300,6 +2583,18 @@ class DefaultProcessor implements PushProcessorInterface
     protected function processPendingPaymentPush($newStatus, string $statusMessage): bool
     {
         if (!$this->canProcessPendingPush()) {
+            return true;
+        }
+
+        if ($this->order->hasInvoices() || (float)$this->order->getTotalPaid() >= 0.01) {
+            // Pushes can arrive out of order once Buckaroo retries them: a pending status that comes in
+            // after the payment was recorded must not move the order back to pending payment.
+            $this->logger->addDebug(sprintf(
+                '[%s:%s] - Pending push ignored: order %s is already paid',
+                __METHOD__,
+                __LINE__,
+                $this->order->getIncrementId()
+            ));
             return true;
         }
 
@@ -2368,7 +2663,7 @@ class DefaultProcessor implements PushProcessorInterface
      */
     private function buildPendingPaymentDescription(string $statusMessage): string
     {
-        $description = 'Payment Push Status: ' . __($statusMessage);
+        $description = (string)__('Payment Push Status: %1', __($statusMessage));
         $transferDetails = $this->getTransferDetails();
 
         if (!empty($transferDetails)) {
@@ -2434,19 +2729,22 @@ class DefaultProcessor implements PushProcessorInterface
         $isShipmentMode = ($invoiceHandlingMode == InvoiceHandlingOptions::SHIPMENT);
 
         if ($this->canPushInvoice() && !$isShipmentMode) {
-            $description = 'Payment status : <strong>' . $message . "</strong><br/>";
+            $description = __('Payment Push Status: %1', '<strong>' . __($message) . '</strong>') . '<br/>';
             $amount = $this->order->getBaseTotalDue();
             $amountCurrency = $this->order->getBaseCurrencyCode();
-            $description .= 'Total amount of ' .
-                $this->formatCommentAmount($amount, $amountCurrency) . ' has been paid';
+            $description .= __('Total amount of %1 has been paid', $this->formatCommentAmount($amount, $amountCurrency));
         } else {
-            $description = 'Authorization status : <strong>' . $message . "</strong><br/>";
+            $description = __('Authorization status: %1', '<strong>' . __($message) . '</strong>') . '<br/>';
             if ($isShipmentMode) {
-                $description .= 'Total amount of ' . $this->formatCommentAmount($amount, $amountCurrency)
-                    . ' has been authorized. Payment will be captured when order is shipped.';
+                $description .= __(
+                    'Total amount of %1 has been authorized. Payment will be captured when order is shipped.',
+                    $this->formatCommentAmount($amount, $amountCurrency)
+                );
             } else {
-                $description .= 'Total amount of ' . $this->formatCommentAmount($amount, $amountCurrency)
-                    . ' has been authorized. Please create an invoice to capture the authorized amount.';
+                $description .= __(
+                    'Total amount of %1 has been authorized. Please create an invoice to capture the authorized amount.',
+                    $this->formatCommentAmount($amount, $amountCurrency)
+                );
             }
         }
 
@@ -2673,11 +2971,7 @@ class DefaultProcessor implements PushProcessorInterface
             return false;
         }
 
-        // Check if it's in the giftcard collection
-        $foundGiftcard = $this->giftcardCollection->getItemByColumnValue('servicecode', $transactionMethod);
-
-        // Also check for buckaroovoucher
-        return $foundGiftcard !== null || $transactionMethod === 'buckaroovoucher';
+        return $this->getPartialPaymentMethods()->isPartialPayment($transactionMethod);
     }
 
     /**
@@ -2809,5 +3103,19 @@ class DefaultProcessor implements PushProcessorInterface
             $this->order->getOrderCurrencyCode()
             ?: $this->order->getBaseCurrencyCode()
         );
+    }
+
+    /**
+     * Giftcards and the voucher, built from the giftcard collection this class already has
+     *
+     * @return PartialPaymentMethods
+     */
+    private function getPartialPaymentMethods(): PartialPaymentMethods
+    {
+        if ($this->partialPaymentMethods === null) {
+            $this->partialPaymentMethods = new PartialPaymentMethods($this->giftcardCollection);
+        }
+
+        return $this->partialPaymentMethods;
     }
 }

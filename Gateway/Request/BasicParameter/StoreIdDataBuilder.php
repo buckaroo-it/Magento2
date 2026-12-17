@@ -1,27 +1,21 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Gateway\Request\BasicParameter;
 
 use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Observer\AddInTestModeMessage;
 use Magento\Payment\Gateway\Request\BuilderInterface;
 
@@ -34,6 +28,19 @@ use Magento\Payment\Gateway\Request\BuilderInterface;
 class StoreIdDataBuilder implements BuilderInterface
 {
     /**
+     * @var TransactionMode
+     */
+    private TransactionMode $transactionMode;
+
+    /**
+     * @param TransactionMode|null $transactionMode
+     */
+    public function __construct(?TransactionMode $transactionMode = null)
+    {
+        $this->transactionMode = $transactionMode ?? new TransactionMode();
+    }
+
+    /**
      * @inheritdoc
      */
     public function build(array $buildSubject): array
@@ -42,12 +49,9 @@ class StoreIdDataBuilder implements BuilderInterface
         $payment = $paymentDO->getPayment();
         $order = $paymentDO->getOrder()->getOrder();
 
-        // Get the original transaction mode (test/live) if available
-        // This is used for post-transaction operations (refund/capture/cancel)
-        // to ensure they target the same environment as the original transaction
-        $originalTransactionWasTest = $payment->getAdditionalInformation(
-            AddInTestModeMessage::PAYMENT_IN_TEST_MODE
-        );
+        // The original transaction mode (test/live), when it was recorded. Post-transaction operations
+        // (refund/capture/cancel) use it to target the same environment as the original transaction
+        $originalTransactionWasTest = $this->transactionMode->wasTest($payment);
 
         return [
             'orderStoreId' => (int)$order->getStoreId(),

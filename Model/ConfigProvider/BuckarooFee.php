@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Model\ConfigProvider;
@@ -28,6 +21,11 @@ class BuckarooFee extends AbstractConfigProvider
     public const XPATH_ACCOUNT_BUCKAROO_FEE_TAX_CLASS           = 'buckaroo_magento2/account/buckaroo_fee_tax_class';
 
     /**
+     * How the Buckaroo fee is shown on orders, invoices and credit memos (a Display\Type value)
+     */
+    public const XPATH_SALES_DISPLAY_BUCKAROO_FEE = 'tax/sales_display/buckaroo_fee';
+
+    /**
      * Retrieve the tax class for Buckaroo fee
      *
      * @param mixed $store
@@ -37,6 +35,22 @@ class BuckarooFee extends AbstractConfigProvider
     public function getBuckarooFeeTaxClass($store = null)
     {
         return $this->scopeConfig->getValue(self::XPATH_ACCOUNT_BUCKAROO_FEE_TAX_CLASS, \Magento\Store\Model\ScopeInterface::SCOPE_STORE, $store);
+    }
+
+    /**
+     * Retrieve how the Buckaroo fee is shown on orders, invoices and credit memos
+     *
+     * @param mixed $store
+     *
+     * @return int One of the \Buckaroo\Magento2\Model\Config\Source\Display\Type constants
+     */
+    public function getSalesDisplayType($store = null): int
+    {
+        return (int)$this->scopeConfig->getValue(
+            self::XPATH_SALES_DISPLAY_BUCKAROO_FEE,
+            \Magento\Store\Model\ScopeInterface::SCOPE_STORE,
+            $store
+        );
     }
 
     /**

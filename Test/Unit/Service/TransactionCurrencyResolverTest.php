@@ -1,26 +1,18 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Test\Unit\Service;
-
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Buckaroo\Magento2\Exception;
@@ -78,8 +70,10 @@ class TransactionCurrencyResolverTest extends TestCase
         ?string $expectedCurrency
     ): void {
         $this->orderMock->method('getOrderCurrencyCode')->willReturn($orderCurrency);
+        // Magento hands the store id over as a string; the config is read for store 3
+        $this->orderMock->method('getStoreId')->willReturn('3');
 
-        $this->mockAllowedCurrencies($allowedCurrencies);
+        $this->mockAllowedCurrencies($allowedCurrencies, 3);
 
         $this->assertSame(
             $expectedCurrency,
@@ -104,9 +98,9 @@ class TransactionCurrencyResolverTest extends TestCase
      */
     public function testIsCurrencyAllowed(): void
     {
-        $this->mockAllowedCurrencies(['EUR', 'PLN']);
+        $this->mockAllowedCurrencies(['EUR', 'PLN'], 2);
 
-        $this->assertTrue($this->resolver->isCurrencyAllowed('PLN', $this->methodInstanceMock));
+        $this->assertTrue($this->resolver->isCurrencyAllowed('PLN', $this->methodInstanceMock, 2));
     }
 
     /**
@@ -114,7 +108,7 @@ class TransactionCurrencyResolverTest extends TestCase
      */
     public function testIsCurrencyAllowedRejectsUnsupportedCurrency(): void
     {
-        $this->mockAllowedCurrencies(['EUR', 'PLN']);
+        $this->mockAllowedCurrencies(['EUR', 'PLN'], null);
 
         $this->assertFalse($this->resolver->isCurrencyAllowed('CZK', $this->methodInstanceMock));
     }
@@ -142,11 +136,12 @@ class TransactionCurrencyResolverTest extends TestCase
     }
 
     /**
-     * Mock the config provider chain to return the given allowed currencies.
+     * Mock the config provider chain to return the given allowed currencies for the given store only.
      *
-     * @param array $allowedCurrencies
+     * @param array    $allowedCurrencies
+     * @param int|null $storeId
      */
-    private function mockAllowedCurrencies(array $allowedCurrencies): void
+    private function mockAllowedCurrencies(array $allowedCurrencies, ?int $storeId): void
     {
         $this->methodInstanceMock->method('getCode')->willReturn('buckaroo_magento2_klarna');
 
@@ -154,9 +149,13 @@ class TransactionCurrencyResolverTest extends TestCase
             ->disableOriginalConstructor()
             ->onlyMethods(['getAllowedCurrencies'])
             ->getMock();
-        $configProviderMock->method('getAllowedCurrencies')->willReturn($allowedCurrencies);
+        $configProviderMock->expects($this->once())
+            ->method('getAllowedCurrencies')
+            ->with($this->identicalTo($storeId))
+            ->willReturn($allowedCurrencies);
 
-        $this->configProviderMethodFactoryMock->method('get')
+        $this->configProviderMethodFactoryMock->expects($this->once())
+            ->method('get')
             ->with('buckaroo_magento2_klarna')
             ->willReturn($configProviderMock);
     }

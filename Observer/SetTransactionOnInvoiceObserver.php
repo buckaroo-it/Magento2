@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -28,7 +21,6 @@ use Buckaroo\Magento2\Service\CheckPaymentType;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Framework\Exception\LocalizedException;
-use Magento\Sales\Api\Data\OrderPaymentInterface;
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Invoice;
 use Magento\Sales\Model\Order\Payment\State\CommandInterface;
@@ -97,7 +89,7 @@ class SetTransactionOnInvoiceObserver implements ObserverInterface
         $amount = $invoice->getBaseGrandTotal();
         $paymentMethod = $payment->getMethod();
         if ($this->checkPaymentType->isBuckarooMethod($paymentMethod) &&
-            $this->isInvoiceCreatedAfterShipment($payment) &&
+            $this->isInvoiceCreatedAfterShipment($payment, $order) &&
             empty($invoice->getTransactionId()) &&
             empty($payment->getTransactionId())
         ) {
@@ -120,11 +112,12 @@ class SetTransactionOnInvoiceObserver implements ObserverInterface
     /**
      * Is the invoice for the current order is created after shipment
      *
-     * @param OrderPaymentInterface $payment
+     * @param Order\Payment $payment
+     * @param Order         $order
      *
      * @return bool
      */
-    private function isInvoiceCreatedAfterShipment(OrderPaymentInterface $payment): bool
+    private function isInvoiceCreatedAfterShipment(Order\Payment $payment, Order $order): bool
     {
         $invoiceHandling = $payment->getAdditionalInformation(
             InvoiceHandlingOptions::INVOICE_HANDLING
@@ -138,6 +131,6 @@ class SetTransactionOnInvoiceObserver implements ObserverInterface
             return false;
         }
 
-        return $this->configAccount->getInvoiceHandling() == InvoiceHandlingOptions::SHIPMENT;
+        return $this->configAccount->getInvoiceHandling($order->getStore()) == InvoiceHandlingOptions::SHIPMENT;
     }
 }

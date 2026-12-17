@@ -1,28 +1,22 @@
 <?php
 
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test\Unit\Model\ConfigProvider;
 
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Store\Model\ScopeInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Buckaroo\Magento2\Model\ConfigProvider\Refund;
 
 class RefundTest extends \Buckaroo\Magento2\Test\BaseTest
@@ -30,36 +24,49 @@ class RefundTest extends \Buckaroo\Magento2\Test\BaseTest
     protected $instanceClass = Refund::class;
 
     /**
-     * Test the getConfig method.
+     * @return array
      */
-    public function testGetConfig()
+    public static function storeProvider(): array
     {
-        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)
-            ->getMock();
-        $scopeConfigMock->method('getValue')->willReturn(null)
-            ->willReturn(false);
-
-        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
-        $result = $instance->getConfig();
-
-        $this->assertFalse($result['enabled']);
-        $this->assertFalse($result['allow_push']);
+        return [
+            'default scope' => [null],
+            'store id'      => [1],
+        ];
     }
 
     /**
-     * Test the getConfig method.
+     * Each config key is read from its own path in the requested store scope.
+     *
+     * @param int|null $store
      */
-    public function testGetConfigWithStoreId()
+    #[DataProvider('storeProvider')]
+    public function testGetConfig($store)
     {
-        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)
-            ->getMock();
-        $scopeConfigMock->method('getValue')->willReturn(null)
-            ->willReturn(false);
+        $values = [
+            'buckaroo_magento2/refund/enabled'          => '1',
+            'buckaroo_magento2/refund/allow_push'       => '0',
+            'buckaroo_magento2/refund/pending_approval' => '2',
+        ];
+
+        $scopeConfigMock = $this->getFakeMock(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->expects($this->exactly(3))->method('getValue')
+            ->willReturnCallback(function ($path, $scope, $scopeCode) use ($values, $store) {
+                $this->assertSame(ScopeInterface::SCOPE_STORE, $scope);
+                $this->assertSame($store, $scopeCode);
+                $this->assertArrayHasKey($path, $values);
+                return $values[$path];
+            });
 
         $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
-        $result = $instance->getConfig(1);
+        $result = $instance->getConfig($store);
 
-        $this->assertFalse($result['enabled']);
-        $this->assertFalse($result['allow_push']);
+        $this->assertSame(
+            [
+                'enabled'          => '1',
+                'allow_push'       => '0',
+                'pending_approval' => '2',
+            ],
+            $result
+        );
     }
 }

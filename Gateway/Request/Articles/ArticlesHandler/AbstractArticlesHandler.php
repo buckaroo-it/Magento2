@@ -1,26 +1,20 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Gateway\Request\Articles\ArticlesHandler;
 
+use Buckaroo\Magento2\Helper\StoreId;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface as BuckarooLog;
 use Buckaroo\Magento2\Model\ConfigProvider\BuckarooFee;
 use Buckaroo\Magento2\Model\ConfigProvider\Factory as ConfigProviderMethodFactory;
@@ -42,13 +36,14 @@ use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\ScopeInterface;
 use Magento\Tax\Model\Calculation;
 use Magento\Tax\Model\Config;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  * @SuppressWarnings(PHPMD.ExcessiveClassComplexity)
  * @SuppressWarnings(PHPMD.TooManyFields)
  */
-abstract class AbstractArticlesHandler implements ArticleHandlerInterface
+abstract class AbstractArticlesHandler implements ArticleHandlerInterface, ResetAfterRequestInterface
 {
     public const TAX_CALCULATION_INCLUDES_TAX = 'tax/calculation/price_includes_tax';
     public const TAX_CALCULATION_SHIPPING_INCLUDES_TAX = 'tax/calculation/shipping_includes_tax';
@@ -566,10 +561,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
      */
     public function calculateProductPrice($productItem): float
     {
-        $includesTax = $this->scopeConfig->getValue(
-            static::TAX_CALCULATION_INCLUDES_TAX,
-            ScopeInterface::SCOPE_STORE
-        );
+        $includesTax = $this->isTaxIncludedInPrice(static::TAX_CALCULATION_INCLUDES_TAX);
 
         $productPrice = $productItem->getPriceInclTax();
 
@@ -632,10 +624,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
             return 0.0;
         }
 
-        $includesTax = (bool)$this->scopeConfig->getValue(
-            static::TAX_CALCULATION_INCLUDES_TAX,
-            ScopeInterface::SCOPE_STORE
-        );
+        $includesTax = $this->isTaxIncludedInPrice(static::TAX_CALCULATION_INCLUDES_TAX);
         if (!$includesTax) {
             $discount += abs((float)($item->getDiscountTaxCompensationAmount() ?? 0));
         }
@@ -815,7 +804,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
 
         if ($buckarooFeeLine && $buckarooFeeLine > 0) {
             $article = $this->getArticleArrayLine(
-                (string)$this->getServiceCosts(),
+                $this->renderInOrderStoreLocale(fn() => $this->getServiceCosts()),
                 1,
                 1,
                 round($buckarooFeeLine, 2),
@@ -877,20 +866,41 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
     }
 
     /**
+     * Whether the given tax setting says prices already include tax, read in the order's store.
+     *
+     * Articles are not only built during checkout. A capture or a refund is assembled from a push
+     * or from an admin action, where the ambient store is the default store view rather than the
+     * one the order was placed against. `tax/calculation/price_includes_tax` is store-scoped, so
+     * reading it ambiently makes a second store view settle at the default store's tax treatment
+     * and send the gateway article prices that do not add up to the invoice total.
+     *
+     * @param string $path
+     *
+     * @return bool
+     */
+    private function isTaxIncludedInPrice(string $path): bool
+    {
+        $storeId = $this->order !== null ? StoreId::normalize($this->order->getStoreId()) : null;
+
+        return (bool)$this->scopeConfig->getValue($path, ScopeInterface::SCOPE_STORE, $storeId);
+    }
+
+    /**
      * Render a synthetic article label in the locale of the order's store.
      *
      * @param callable $render
      *
      * @return string
      */
-    private function renderInOrderStoreLocale(callable $render): string
+    protected function renderInOrderStoreLocale(callable $render): string
     {
         $order = $this->order ?? null;
         if ($order === null || $this->appEmulation === null) {
             return (string)$render();
         }
 
-        $this->appEmulation->startEnvironmentEmulation((int)$order->getStoreId(), Area::AREA_FRONTEND, true);
+        // Not forced: skipped when the order's store and frontend area are already current
+        $this->appEmulation->startEnvironmentEmulation((int)$order->getStoreId(), Area::AREA_FRONTEND);
 
         try {
             return (string)$render();
@@ -917,10 +927,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
             return 0.0;
         }
 
-        $includesTax = (bool)$this->scopeConfig->getValue(
-            static::TAX_CALCULATION_SHIPPING_INCLUDES_TAX,
-            ScopeInterface::SCOPE_STORE
-        );
+        $includesTax = $this->isTaxIncludedInPrice(static::TAX_CALCULATION_SHIPPING_INCLUDES_TAX);
         if (!$includesTax) {
             $discount += abs((float)($order->getShippingDiscountTaxCompensationAmount() ?? 0));
         }
@@ -942,7 +949,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
      *
      * @return float
      */
-    private function getDiscountedShippingAmount($entity): float
+    protected function getDiscountedShippingAmount($entity): float
     {
         $discount = $this->getShippingDiscount($this->order ?? $entity);
 
@@ -1027,7 +1034,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
         if (count($vatGroups) <= 1) {
             $vatRate = !empty($vatGroups) ? (float)array_key_first($vatGroups) : $this->getOrderEffectiveVatRate();
             return [$this->getArticleArrayLine(
-                (string)$this->getDiscount(),
+                $this->renderInOrderStoreLocale(fn() => $this->getDiscount()),
                 self::DISCOUNT_IDENTIFIER,
                 1,
                 round($discount, 2),
@@ -1056,7 +1063,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
             // One line per VAT rate, each with its own number - a capture nominates lines by
             // ArticleNumber and cannot tell duplicates apart.
             $lines[] = $this->getArticleArrayLine(
-                (string)$this->getDiscount(),
+                $this->renderInOrderStoreLocale(fn() => $this->getDiscount()),
                 self::DISCOUNT_IDENTIFIER . '-' . $this->normalizeAmount($vatRate),
                 1,
                 $lineDiscount,
@@ -1418,7 +1425,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
         }
 
         $articles['articles'][] = $this->getArticleArrayLine(
-            (string)$this->getAdjustmentLabel(),
+            $this->renderInOrderStoreLocale(fn() => $this->getAdjustmentLabel()),
             self::ADJUSTMENT_IDENTIFIER,
             1,
             $residual,
@@ -1454,8 +1461,8 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
      */
     protected function sumArticleLines(array $articles): float
     {
-        // Kept in step with ArticleTotalRegistry::sumArticles(), which the data builders use to
-        // derive the amount from these same lines.
+        // Same line sum as ArticleTotalRegistry::sumArticles(), which the data builders use to derive
+        // the amount; the registry also counts shippingCosts a handler sends outside the article lines.
         $sum = 0.0;
         foreach (($articles['articles'] ?? []) as $article) {
             if (!is_array($article)) {
@@ -1549,10 +1556,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
             return 0.0;
         }
 
-        $includesTax = (bool)$this->scopeConfig->getValue(
-            static::TAX_CALCULATION_INCLUDES_TAX,
-            ScopeInterface::SCOPE_STORE
-        );
+        $includesTax = $this->isTaxIncludedInPrice(static::TAX_CALCULATION_INCLUDES_TAX);
 
         $orderDiscount = abs((float)$order->getDiscountAmount());
         $allocated = 0.0;
@@ -1713,12 +1717,12 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
      */
     public function getCreditMemoArticlesData(Order $order, InfoInterface $payment): array
     {
+        $this->setPayment($payment);
+        $this->setOrder($order);
+
         if ($this->payReminderService->isPayRemainder($order)) {
             return ['articles' => [0 => $this->getCreditmemoArticleDataPayRemainder()]];
         }
-
-        $this->setPayment($payment);
-        $this->setOrder($order);
 
         /** @var Creditmemo $creditmemo */
         $creditmemo = $payment->getCreditmemo();
@@ -1776,6 +1780,123 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
         }
 
         return $articles;
+    }
+
+    /**
+     * Reserved lines a credit memo refunds, for a refund that nominates lines.
+     *
+     * Each line carries the article number the reserve sent, the refunded quantity and the price
+     * the reserve sent for one unit, so the caller can check that the lines add up to the amount
+     * refunded. Product lines come from the credit memo items, shipping and the Buckaroo fee are
+     * nominated as their reserved line when the credit memo refunds any of them.
+     *
+     * Returns no lines when a refunded line cannot be nominated, such as a fractional quantity,
+     * or when the order was partly paid by another method.
+     *
+     * @param Order         $order
+     * @param InfoInterface $payment
+     *
+     * @return array<int, array{identifier: string, quantity: int, price: float}>
+     */
+    public function getCreditmemoRefundLines(Order $order, InfoInterface $payment): array
+    {
+        $this->setPayment($payment);
+        $this->setOrder($order);
+
+        $creditmemo = $payment instanceof Order\Payment ? $payment->getCreditmemo() : null;
+        if ($creditmemo === null || $this->payReminderService->isPayRemainder($order)) {
+            return [];
+        }
+
+        $itemLines = $this->getCreditmemoItemRefundLines($creditmemo);
+        if ($itemLines === null) {
+            return [];
+        }
+
+        return array_merge($itemLines, $this->getCreditmemoChargeRefundLines($creditmemo, $order));
+    }
+
+    /**
+     * Product lines a credit memo refunds, at the unit price the reserve sent.
+     *
+     * Returns null when a refunded line cannot be nominated, such as a fractional quantity.
+     *
+     * @param Creditmemo $creditmemo
+     *
+     * @return array<int, array{identifier: string, quantity: int, price: float}>|null
+     */
+    private function getCreditmemoItemRefundLines(Creditmemo $creditmemo): ?array
+    {
+        $lines = [];
+
+        /** @var Creditmemo\Item $item */
+        foreach ($creditmemo->getAllItems() as $item) {
+            $qty = (float)$item->getQty();
+            if ($qty <= 0 || $this->skipItem($item)) {
+                continue;
+            }
+
+            if (fmod($qty, 1.0) !== 0.0) {
+                return null;
+            }
+
+            $orderItem = $item->getOrderItem();
+
+            $lines[] = [
+                'identifier' => (string)$this->getIdentifier($item),
+                'quantity' => (int)$qty,
+                'price' => $this->getDiscountedProductPrice($orderItem, $this->getReservedUnitDiscount($orderItem)),
+            ];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Reserved shipping and Buckaroo fee lines, when the credit memo refunds any of them.
+     *
+     * @param Creditmemo $creditmemo
+     * @param Order      $order
+     *
+     * @return array<int, array{identifier: string, quantity: int, price: float}>
+     */
+    private function getCreditmemoChargeRefundLines(Creditmemo $creditmemo, Order $order): array
+    {
+        $lines = $creditmemo->getShippingAmount() > 0
+            ? $this->toRefundLines($this->getShippingCostsLine($order))
+            : [];
+
+        if ($creditmemo->getBuckarooFee() > 0 || $creditmemo->getBuckarooFeeInclTax() > 0) {
+            $lines = array_merge($lines, $this->toRefundLines($this->getServiceCostLine($order)));
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Reduce reserved article lines to a single unit of each, for a refund that nominates them.
+     *
+     * @param array $articles
+     *
+     * @return array<int, array{identifier: string, quantity: int, price: float}>
+     */
+    private function toRefundLines(array $articles): array
+    {
+        $lines = [];
+
+        foreach (($articles['articles'] ?? []) as $article) {
+            if (!is_array($article) || !isset($article['identifier'])) {
+                continue;
+            }
+
+            $lines[] = [
+                'identifier' => (string)$article['identifier'],
+                'quantity' => 1,
+                'price' => round((float)($article['price'] ?? 0), 2),
+            ];
+        }
+
+        return $lines;
     }
 
     /**
@@ -1863,7 +1984,7 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
         ));
 
         $reconciliationLine = $this->getArticleArrayLine(
-            (string)__('Extra Fees'),
+            $this->renderInOrderStoreLocale(fn() => __('Extra Fees')),
             'extra-fees',
             1,
             $diff,
@@ -2029,5 +2150,18 @@ abstract class AbstractArticlesHandler implements ArticleHandlerInterface
         $this->buckarooLog->addDebug(__METHOD__ . '|Gift card discount found: ' . $discount);
 
         return $this->getArticleArrayLine('Discount Gift Card', 6, 1, -$discount, 0);
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->order = null;
+        $this->quote = null;
+        $this->payment = null;
+        $this->creditAllocationInvoice = null;
     }
 }

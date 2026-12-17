@@ -1,22 +1,15 @@
 <?php
 
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test\Unit\Model\ConfigProvider\Method;
@@ -25,6 +18,7 @@ use Buckaroo\Magento2\Model\ConfigProvider\Method\AbstractConfigProvider;
 use Magento\Store\Model\ScopeInterface;
 use Buckaroo\Magento2\Test\BaseTest;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\Ideal;
+use Buckaroo\Magento2\Service\Ideal\IssuersService;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 
 class IdealTest extends BaseTest
@@ -86,20 +80,42 @@ class IdealTest extends BaseTest
     }
 
     /**
-     * Check if the returned issuers list contains the necessary attributes.
+     * The issuers from the issuers service are returned in order, each with its logo url added.
      */
     public function testIssuers()
     {
-        $instance = $this->getInstance();
+        $issuersServiceMock = $this->getFakeMock(IssuersService::class)
+            ->onlyMethods(['get', 'getImageUrlByIssuerId'])
+            ->getMock();
+        $issuersServiceMock->expects($this->once())->method('get')->willReturn([
+            ['id' => 'ABNANL2A', 'name' => 'ABN AMRO', 'code' => 'ABNANL2A'],
+            ['id' => 'INGBNL2A', 'name' => 'ING', 'code' => 'INGBNL2A'],
+        ]);
+        $issuersServiceMock->expects($this->exactly(2))->method('getImageUrlByIssuerId')
+            ->willReturnCallback(function ($issuerId) {
+                return 'https://example.com/logos/' . $issuerId . '.svg';
+            });
+
+        $instance = $this->getInstance(['issuersService' => $issuersServiceMock]);
         $issuers = $instance->getIssuers();
 
-        // Basic assertion to prevent risky test warning
-        $this->assertIsArray($issuers);
-
-        foreach ($issuers as $issuer) {
-            $this->assertTrue(array_key_exists('name', $issuer));
-            $this->assertTrue(array_key_exists('code', $issuer));
-        }
+        $this->assertSame(
+            [
+                [
+                    'id' => 'ABNANL2A',
+                    'name' => 'ABN AMRO',
+                    'code' => 'ABNANL2A',
+                    'logo' => 'https://example.com/logos/ABNANL2A.svg',
+                ],
+                [
+                    'id' => 'INGBNL2A',
+                    'name' => 'ING',
+                    'code' => 'INGBNL2A',
+                    'logo' => 'https://example.com/logos/INGBNL2A.svg',
+                ],
+            ],
+            $issuers
+        );
     }
 
     /**

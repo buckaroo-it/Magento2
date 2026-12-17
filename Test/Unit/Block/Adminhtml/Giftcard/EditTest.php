@@ -1,26 +1,18 @@
 <?php
 
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test\Unit\Block\Adminhtml\Giftcard;
-
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Magento\Framework\Phrase;
@@ -28,9 +20,46 @@ use Buckaroo\Magento2\Model\Data\BuckarooGiftcardDataInterface;
 use Buckaroo\Magento2\Block\Adminhtml\Giftcard\Edit;
 use Buckaroo\Magento2\Model\Giftcard;
 
+/**
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ */
 class EditTest extends \Buckaroo\Magento2\Test\BaseTest
 {
     protected $instanceClass = Edit::class;
+
+    /**
+     * @var \Magento\Framework\ObjectManagerInterface|null
+     */
+    private $previousObjectManager;
+
+    /**
+     * @var \Magento\Framework\Phrase\RendererInterface|null
+     */
+    private $previousRenderer;
+
+    public function setUp(): void
+    {
+        parent::setUp();
+        $this->previousObjectManager = $this->staticProperty(
+            \Magento\Framework\App\ObjectManager::class,
+            '_instance'
+        )->getValue();
+        $this->previousRenderer = $this->staticProperty(Phrase::class, 'renderer')->getValue();
+    }
+
+    protected function tearDown(): void
+    {
+        // Put back the globals this test replaces, so later tests in the run are not affected.
+        $this->staticProperty(\Magento\Framework\App\ObjectManager::class, '_instance')
+            ->setValue(null, $this->previousObjectManager);
+        $this->staticProperty(Phrase::class, 'renderer')->setValue(null, $this->previousRenderer);
+        parent::tearDown();
+    }
+
+    private function staticProperty(string $class, string $name): \ReflectionProperty
+    {
+        return new \ReflectionProperty($class, $name);
+    }
 
     public static function headerTextProvider()
     {

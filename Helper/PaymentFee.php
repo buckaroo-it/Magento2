@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Helper;
@@ -27,14 +20,16 @@ use Magento\Framework\App\Helper\Context;
 use Buckaroo\Magento2\Model\ConfigProvider\Account as AccountConfigProvider;
 use Buckaroo\Magento2\Model\ConfigProvider\BuckarooFee as BuckarooFeeConfigProvider;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\Factory as MethodConfigProviderFactory;
+use Buckaroo\Magento2\Model\PartialPayment\PartialPaymentMethods;
 use Buckaroo\Magento2\Model\ResourceModel\Giftcard\Collection as GiftcardCollection;
 use Magento\Framework\DataObject;
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Invoice;
 use Magento\Sales\Model\Order\Creditmemo;
 use Magento\Store\Api\Data\StoreInterface;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
-class PaymentFee extends AbstractHelper
+class PaymentFee extends AbstractHelper implements ResetAfterRequestInterface
 {
     /** @var AccountConfigProvider */
     protected $configProviderAccount;
@@ -56,6 +51,11 @@ class PaymentFee extends AbstractHelper
 
     /** @var GiftcardCollection */
     protected $giftcardCollection;
+
+    /**
+     * @var PartialPaymentMethods|null
+     */
+    private $partialPaymentMethods;
 
     /**
      * @param Context                     $context
@@ -93,8 +93,7 @@ class PaymentFee extends AbstractHelper
         $totals = [];
         $store = $this->getStoreFromDataObject($dataObject);
 
-        $taxClassId = $this->configProviderBuckarooFee->getBuckarooFeeTaxClass($store);
-        $isIncludingTax = $this->isFeeDisplayTypeIncludingTax($taxClassId);
+        $displayType = $this->configProviderBuckarooFee->getSalesDisplayType($store);
 
         $label = $this->getBuckarooPaymentFeeLabel();
         $fee = $dataObject->getBuckarooFee();
@@ -102,22 +101,23 @@ class PaymentFee extends AbstractHelper
         $baseFee = $dataObject->getBaseBuckarooFee();
         $baseFeeTaxAmount = $dataObject->getBuckarooFeeBaseTaxAmount();
 
-        // Add the fee total line depending on the display type
-        if ($isIncludingTax) {
-            $this->addTotalToTotals(
-                $totals,
-                'buckaroo_fee_incl',
-                $fee + $feeTaxAmount,
-                $baseFee + $baseFeeTaxAmount,
-                $label . __(' (Incl. Tax)')
-            );
-        } else {
+        // Add the fee total line(s) depending on the configured display type
+        if ($this->isFeeDisplayTypeExcludingTax($displayType)) {
             $this->addTotalToTotals(
                 $totals,
                 'buckaroo_fee',
                 $fee,
                 $baseFee,
                 $label . __(' (Excl. Tax)')
+            );
+        }
+        if ($this->isFeeDisplayTypeIncludingTax($displayType)) {
+            $this->addTotalToTotals(
+                $totals,
+                'buckaroo_fee_incl',
+                $fee + $feeTaxAmount,
+                $baseFee + $baseFeeTaxAmount,
+                $label . __(' (Incl. Tax)')
             );
         }
 
@@ -148,7 +148,7 @@ class PaymentFee extends AbstractHelper
     }
 
     /**
-     * Determine if the fee display type is set to "Including Tax".
+     * Determine if the fee is shown including tax ("Including Tax" or "Both").
      *
      * @param mixed $displayType
      *
@@ -156,7 +156,23 @@ class PaymentFee extends AbstractHelper
      */
     protected function isFeeDisplayTypeIncludingTax($displayType)
     {
-        return (int)$displayType === DisplayType::DISPLAY_TYPE_INCLUDING_TAX;
+        return in_array(
+            (int)$displayType,
+            [DisplayType::DISPLAY_TYPE_INCLUDING_TAX, DisplayType::DISPLAY_TYPE_BOTH],
+            true
+        );
+    }
+
+    /**
+     * Determine if the fee is shown excluding tax ("Excluding Tax", "Both", or no valid setting).
+     *
+     * @param mixed $displayType
+     *
+     * @return bool
+     */
+    protected function isFeeDisplayTypeExcludingTax($displayType)
+    {
+        return (int)$displayType !== DisplayType::DISPLAY_TYPE_INCLUDING_TAX;
     }
 
     /**
@@ -188,21 +204,17 @@ class PaymentFee extends AbstractHelper
                     $servicecode = $item['servicecode'];
                     $amount = (float)$item['amount'];
 
-                    // Check if it's a giftcard
-                    $foundGiftcard = $this->giftcardCollection->getItemByColumnValue('servicecode', $servicecode);
-
-                    if ($foundGiftcard) {
-                        $label = __('Paid with %1', $foundGiftcard['label']);
-                    } else {
-                        // It's a regular payment method (ideal, alipay, etc)
-                        $label = __('Paid with %1', ucfirst($servicecode));
-                    }
+                    // A giftcard or voucher has its own label; other methods (ideal, alipay, ...) their code
+                    $label = __(
+                        'Paid with %1',
+                        $this->getPartialPaymentMethods()->getLabel($servicecode) ?? ucfirst($servicecode)
+                    );
 
                     $this->addTotalToTotals(
                         $totals,
                         'buckaroo_already_paid_' . $item['transaction_id'],
                         $amount,
-                        $amount,
+                        $this->toBaseCurrencyAmount($dataObject, $amount),
                         $label
                     );
                 }
@@ -212,7 +224,7 @@ class PaymentFee extends AbstractHelper
                     $totals,
                     'buckaroo_already_paid',
                     $alreadyPayed,
-                    $alreadyPayed,
+                    $this->toBaseCurrencyAmount($dataObject, (float)$alreadyPayed),
                     __('Paid with Giftcard / Voucher')
                 );
             }
@@ -223,26 +235,33 @@ class PaymentFee extends AbstractHelper
         if ($orderId !== null && $alreadyPayed > 0) {
             $requestParams = $this->_request->getParams();
             $items = $this->groupTransaction->getGroupTransactionItems($orderId);
-            $giftcards = [];
+            // Posted amounts per transaction id: several vouchers (or the same giftcard brand twice)
+            // share one service code, so the service code cannot tell their amounts apart
+            $postedAmounts = [];
 
             if (isset($requestParams['creditmemo']['buckaroo_already_paid'])) {
                 foreach ($requestParams['creditmemo']['buckaroo_already_paid'] as $giftcardKey => $value) {
-                    $transaction = explode('|', $giftcardKey);
-                    $giftcards[$transaction[1]] = $value;
+                    $transaction = explode('|', (string)$giftcardKey);
+                    $postedAmounts[$transaction[0]] = $value;
                 }
             }
 
             foreach ($items as $giftcard) {
-                $foundGiftcard = $this->giftcardCollection->getItemByColumnValue(
-                    'servicecode',
-                    $giftcard['servicecode']
-                );
-
-                if (!$foundGiftcard) {
+                // Every giftcard and voucher gets a row: the refund service refunds the posted rows
+                $partialPayment = $this->getPartialPaymentMethods()->find($giftcard['servicecode']);
+                if ($partialPayment === null) {
                     continue;
                 }
 
-                $label = __('Paid with ' . $foundGiftcard['label']);
+                // A voucher has no giftcard row. It can be refunded in parts (the automatic refund
+                // does), so the row offers what is left on it, like a partially refundable giftcard.
+                $foundGiftcard = $this->giftcardCollection->getItemByColumnValue(
+                    'servicecode',
+                    $giftcard['servicecode']
+                ) ?? ['servicecode' => $partialPayment['code'], 'is_partial_refundable' => true];
+
+                $label = __('Paid with %1', $partialPayment['label']);
+                $transactionId = (string)$giftcard['transaction_id'];
 
                 $refundedAlreadyPaidSaved = $giftcard->getRefundedAmount() ?? 0.0;
                 $amountValue = (float)$giftcard['amount'];
@@ -252,10 +271,10 @@ class PaymentFee extends AbstractHelper
                 if (!empty($foundGiftcard['is_partial_refundable'])) {
                     $residual = $amountValue - (float)$refundedAlreadyPaidSaved;
 
-                    if (array_key_exists($foundGiftcard['servicecode'], $giftcards) &&
-                        (float)$giftcards[$foundGiftcard['servicecode']] <= $residual
+                    if (array_key_exists($transactionId, $postedAmounts) &&
+                        (float)$postedAmounts[$transactionId] <= $residual
                     ) {
-                        $amountValue = (float)$giftcards[$foundGiftcard['servicecode']];
+                        $amountValue = (float)$postedAmounts[$transactionId];
                         $amountBaseValue = $amountValue;
                     } else {
                         $amountValue = $residual;
@@ -267,8 +286,8 @@ class PaymentFee extends AbstractHelper
                         $amountValue = 0;
                         $amountBaseValue = 0;
                     } elseif (is_array($foundGiftcard) &&
-                        array_key_exists($foundGiftcard['servicecode'], $giftcards) &&
-                        empty((float)$giftcards[$foundGiftcard['servicecode']])
+                        array_key_exists($transactionId, $postedAmounts) &&
+                        empty((float)$postedAmounts[$transactionId])
                     ) {
                         $amountValue = 0;
                         $amountBaseValue = 0;
@@ -286,6 +305,32 @@ class PaymentFee extends AbstractHelper
                 );
             }
         }
+    }
+
+    /**
+     * Express a group transaction amount, which is in the order currency, in the base currency.
+     *
+     * @param mixed $dataObject Order, Invoice or Creditmemo
+     * @param float $amount
+     *
+     * @return float
+     */
+    protected function toBaseCurrencyAmount($dataObject, float $amount): float
+    {
+        $order = $dataObject instanceof Order ? $dataObject : null;
+        if ($dataObject instanceof Invoice || $dataObject instanceof Creditmemo) {
+            $order = $dataObject->getOrder();
+        }
+
+        if (!$order instanceof Order
+            || $order->getBaseCurrencyCode() === $order->getOrderCurrencyCode()
+        ) {
+            return $amount;
+        }
+
+        $rate = (float)$order->getBaseToOrderRate();
+
+        return $rate > 0 ? round($amount / $rate, 2) : $amount;
     }
 
     /**
@@ -401,5 +446,30 @@ class PaymentFee extends AbstractHelper
         }
 
         $totals[] = $total;
+    }
+
+    /**
+     * Giftcards and the voucher, built from the giftcard collection this helper already has
+     *
+     * @return PartialPaymentMethods
+     */
+    private function getPartialPaymentMethods(): PartialPaymentMethods
+    {
+        if ($this->partialPaymentMethods === null) {
+            $this->partialPaymentMethods = new PartialPaymentMethods($this->giftcardCollection);
+        }
+
+        return $this->partialPaymentMethods;
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->buckarooFee = false;
+        $this->buckarooFeeTax = false;
     }
 }

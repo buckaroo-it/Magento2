@@ -1,26 +1,20 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Gateway\Request\Recipient;
 
+use Buckaroo\Magento2\Helper\StoreId;
 use Buckaroo\Magento2\Model\Config\Source\AfterpayCustomerType;
 use Buckaroo\Resources\Constants\Gender;
 use Buckaroo\Resources\Constants\RecipientCategory;
@@ -110,7 +104,7 @@ class AfterpayOldDataBuilder extends AbstractRecipientDataBuilder
         if ($payment->getAdditionalInformation('selectedBusiness') == self::BUSINESS_METHOD_B2B) {
             $category = RecipientCategory::COMPANY;
         } else {
-            if ($this->isCustomerB2B($order->getStoreId()) &&
+            if ($this->isCustomerB2B(StoreId::normalize($order->getStoreId())) &&
                 !$this->isCompanyEmpty($billingAddress->getCompany())
             ) {
                 $category = RecipientCategory::COMPANY;
@@ -147,7 +141,7 @@ class AfterpayOldDataBuilder extends AbstractRecipientDataBuilder
     public function getConfigData(string $field, $storeId = null)
     {
         if (null === $storeId) {
-            $storeId = $this->getOrder()->getStoreId();
+            $storeId = $this->getStoreId();
         }
         $path = 'payment/' . $this->getPayment()->getMethodInstance()->getCode() . '/' . $field;
         return $this->scopeConfig->getValue($path, ScopeInterface::SCOPE_STORE, $storeId);

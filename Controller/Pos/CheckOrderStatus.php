@@ -1,27 +1,19 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Controller\Pos;
 
 use Buckaroo\Magento2\Exception;
-use Buckaroo\Magento2\Model\BuckarooStatusCode;
 use Buckaroo\Magento2\Model\ConfigProvider\Factory;
 use Magento\Checkout\Model\ConfigProviderInterface;
 use Magento\Checkout\Model\Session as CheckoutSession;
@@ -31,7 +23,6 @@ use Magento\Framework\App\Action\Context;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\Controller\Result\Json;
 use Magento\Framework\Controller\Result\JsonFactory;
-use Magento\Framework\Data\Form\FormKey;
 use Magento\Framework\UrlInterface;
 use Magento\Sales\Model\Order;
 use Magento\Store\Model\StoreManagerInterface;
@@ -67,11 +58,6 @@ class CheckOrderStatus extends Action implements HttpPostActionInterface
     private $urlBuilder;
 
     /**
-     * @var FormKey
-     */
-    private $formKey;
-
-    /**
      * @var Session
      */
     private $customerSession;
@@ -83,7 +69,6 @@ class CheckOrderStatus extends Action implements HttpPostActionInterface
      * @param Factory               $configProviderFactory
      * @param StoreManagerInterface $storeManager
      * @param UrlInterface          $urlBuilder
-     * @param FormKey               $formKey
      * @param Session               $customerSession
      * @param CheckoutSession       $checkoutSession
      *
@@ -98,7 +83,6 @@ class CheckOrderStatus extends Action implements HttpPostActionInterface
         Factory $configProviderFactory,
         StoreManagerInterface $storeManager,
         UrlInterface $urlBuilder,
-        FormKey $formKey,
         Session $customerSession,
         CheckoutSession $checkoutSession
     ) {
@@ -108,7 +92,6 @@ class CheckOrderStatus extends Action implements HttpPostActionInterface
         $this->accountConfig = $configProviderFactory->get('account');
         $this->storeManager = $storeManager;
         $this->urlBuilder = $urlBuilder;
-        $this->formKey = $formKey;
         $this->customerSession = $customerSession;
         $this->checkoutSession = $checkoutSession;
     }
@@ -129,29 +112,27 @@ class CheckOrderStatus extends Action implements HttpPostActionInterface
     {
         $response = ['success' => 'false', 'redirect' => ''];
 
-        if (($params = $this->getRequest()->getParams()) && !empty($params['orderId'])) {
-            $this->order->loadByIncrementId($params['orderId']);
+        if (($params = $this->getRequest()->getParams()) && !empty($params['orderId']) && is_scalar($params['orderId'])) {
+            $this->order->loadByIncrementId((string) $params['orderId']);
             if ($this->order->getId() && $this->isOrderOwnedByCurrentVisitor()) {
                 $store = $this->order->getStore();
                 $url = '';
 
                 if (in_array($this->order->getState(), ['processing', 'complete'])) {
-                    $url = $store->getBaseUrl() . '/' . $this->accountConfig->getSuccessRedirect($store);
+                    $url = $this->getStoreUrl(
+                        (string)($this->accountConfig->getSuccessRedirect($store) ?: 'checkout/onepage/success'),
+                        (int)$store->getId()
+                    );
                 }
 
                 if (in_array($this->order->getState(), ['canceled', 'closed'])) {
-                    $url = $this->urlBuilder->getRouteUrl(
-                        'buckaroo/redirect/process',
-                        ['_scope' => $this->storeManager->getStore()->getStoreId()]
-                    ) . '?form_key=' . $this->formKey->getFormKey();
-
-                    $extraData = [
-                        'brq_invoicenumber' => $params['orderId'],
-                        'brq_ordernumber'   => $params['orderId'],
-                        'brq_statuscode'    => BuckarooStatusCode::ORDER_FAILED,
-                    ];
-
-                    $url = $url . '&' . http_build_query($extraData);
+                    // The cart was converted into this order; give it back so the customer can try again
+                    $this->checkoutSession->restoreQuote();
+                    $this->messageManager->addErrorMessage(
+                        // phpcs:ignore Generic.Files.LineLength.TooLong -- one literal so the phrase stays translatable
+                        __('Unfortunately an error occurred while processing your payment. Please try again. If this error persists, please choose a different payment method.')
+                    );
+                    $url = $this->getFailureUrl($store);
                 }
 
                 $response = ['success' => 'true', 'redirect' => $url];
@@ -162,6 +143,47 @@ class CheckOrderStatus extends Action implements HttpPostActionInterface
 
         $resultJson = $this->resultJsonFactory->create();
         return $resultJson->setData($response);
+    }
+
+    /**
+     * Where to send the shopper after a failed payment, same settings as Redirect/Process::redirectFailure()
+     *
+     * @param \Magento\Store\Model\Store $store
+     *
+     * @return string
+     */
+    private function getFailureUrl($store): string
+    {
+        if ($this->accountConfig->getFailureRedirectToCheckout($store)) {
+            // bk_e makes the checkout show the error message added above
+            return $this->getStoreUrl('checkout#payment', (int)$store->getId(), ['bk_e' => 1]);
+        }
+
+        return $this->getStoreUrl(
+            (string)($this->accountConfig->getFailureRedirect($store) ?: 'checkout/cart'),
+            (int)$store->getId()
+        );
+    }
+
+    /**
+     * Build a URL in the order's store from a configured path, keeping a #fragment (e.g. checkout#payment)
+     *
+     * @param string $path
+     * @param int    $storeId
+     * @param array  $query
+     *
+     * @return string
+     */
+    private function getStoreUrl(string $path, int $storeId, array $query = []): string
+    {
+        [$route, $fragment] = array_pad(explode('#', $path, 2), 2, null);
+        $params = ['_scope' => $storeId];
+        if ($query) {
+            $params['_query'] = $query;
+        }
+        $url = $this->urlBuilder->getUrl(trim($route, '/'), $params);
+
+        return $fragment !== null ? rtrim($url, '/') . '#' . $fragment : $url;
     }
 
     /**

@@ -1,25 +1,19 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Model\Refund;
 
+use Buckaroo\Magento2\Helper\StoreId;
 use Buckaroo\Magento2\Api\Data\PushRequestInterface;
 use Buckaroo\Magento2\Exception as BuckarooException;
 use Buckaroo\Magento2\Helper\Data;
@@ -161,13 +155,15 @@ class Push
             $this->order->getId()
         ));
 
-        $this->validateRefundConfiguration();
         $this->validateRefundRequest($signatureValidation);
 
+        // A refund made from a Magento credit memo already has its credit memo, so its push is
+        // acknowledged whatever the "accept refunds from Plaza" setting is.
         if ($this->isAlreadyRefunded()) {
             return false;
         }
 
+        $this->validateRefundConfiguration();
         $this->validateRefundStatus();
 
         $creditmemo = $this->createCreditmemo();
@@ -189,7 +185,7 @@ class Push
      */
     private function validateRefundConfiguration(): void
     {
-        if (!$this->configRefund->getAllowPush()) {
+        if (!$this->configRefund->getAllowPush(StoreId::normalize($this->order->getStoreId()))) {
             $this->logger->addDebug(sprintf(
                 '[PUSH_REFUND] | [Webapi] | [%s:%s] - Refund order failed - ' .
                 'the configuration is set not to accept refunds out of Buckaroo Plaza | orderId: %s',
@@ -255,10 +251,18 @@ class Push
      */
     private function isAlreadyRefunded(): bool
     {
+        $transactionKey = (string)$this->postData->getTransactions();
+
+        // getItemsByColumnValue() compares loosely: an empty key would match offline credit memos,
+        // which have no transaction id.
+        if ($transactionKey === '') {
+            return false;
+        }
+
         $creditmemoCollection = $this->order->getCreditmemosCollection();
         $creditmemosByTransactionId = $creditmemoCollection->getItemsByColumnValue(
             'transaction_id',
-            $this->postData->getTransactions()
+            $transactionKey
         );
 
         if (count($creditmemosByTransactionId) > 0) {
@@ -619,7 +623,8 @@ class Push
     {
         $includesTax = $this->scopeConfig->getValue(
             static::TAX_CALCULATION_SHIPPING_INCLUDES_TAX,
-            ScopeInterface::SCOPE_STORE
+            ScopeInterface::SCOPE_STORE,
+            StoreId::normalize($this->order->getStoreId())
         );
 
         if ($includesTax) {

@@ -1,36 +1,34 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Controller\Redirect;
 
 use Buckaroo\Magento2\Api\Data\PushRequestInterface;
+use Buckaroo\Magento2\Exception as BuckarooException;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
+use Buckaroo\Magento2\Logging\LogSanitizer;
 use Buckaroo\Magento2\Model\BuckarooStatusCode;
 use Buckaroo\Magento2\Model\Config\Source\InvoiceHandlingOptions;
 use Buckaroo\Magento2\Model\ConfigProvider\Account as AccountConfig;
+use Buckaroo\Magento2\Model\ConfigProvider\Method\Ideal;
+use Buckaroo\Magento2\Model\Ideal\FastCheckoutOrderUpdate;
 use Buckaroo\Magento2\Model\LockManagerWrapper;
 use Buckaroo\Magento2\Model\Service\Order\ReservationNumberStore;
 use Buckaroo\Magento2\Model\Method\BuckarooAdapter;
 use Buckaroo\Magento2\Model\OrderStatusFactory;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Model\Service\Order as OrderService;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
 use Buckaroo\Magento2\Service\Sales\Quote\Recreate;
@@ -42,6 +40,7 @@ use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\CsrfAwareActionInterface;
@@ -144,6 +143,16 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
     protected $redirectRequest;
 
     /**
+     * @var FastCheckoutOrderUpdate
+     */
+    private $fastCheckoutOrderUpdate;
+
+    /**
+     * @var TransactionMode
+     */
+    private TransactionMode $transactionMode;
+
+    /**
      * @var LockManagerWrapper
      */
     protected $lockManager;
@@ -193,6 +202,8 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
      * @param CartRepositoryInterface $cartRepository
      * @param OrderPaymentRepositoryInterface $paymentRepository
      * @param ReservationNumberStore $reservationNumberStore
+     * @param FastCheckoutOrderUpdate|null $fastCheckoutOrderUpdate
+     * @param TransactionMode|null $transactionMode
      * @SuppressWarnings(PHPMD.ExcessiveParameterList)
      */
     public function __construct(
@@ -214,9 +225,13 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
         OrderRepositoryInterface $orderRepository,
         CartRepositoryInterface $cartRepository,
         OrderPaymentRepositoryInterface $paymentRepository,
-        ReservationNumberStore $reservationNumberStore
+        ReservationNumberStore $reservationNumberStore,
+        ?FastCheckoutOrderUpdate $fastCheckoutOrderUpdate = null,
+        ?TransactionMode $transactionMode = null
     ) {
         parent::__construct($context);
+        $this->fastCheckoutOrderUpdate = $fastCheckoutOrderUpdate;
+        $this->transactionMode = $transactionMode ?? new TransactionMode();
         $this->reservationNumberStore = $reservationNumberStore;
         $this->orderRepository = $orderRepository;
         $this->cartRepository = $cartRepository;
@@ -279,29 +294,16 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
             '[REDIRECT] | [Controller] | [%s:%s] - Original Request | originalRequest: %s',
             __METHOD__,
             __LINE__,
-            var_export(array_keys((array)$this->redirectRequest->getOriginalRequest()), true)
+            LogSanitizer::export(array_keys((array)$this->redirectRequest->getOriginalRequest()))
         ));
 
-        if (count($this->redirectRequest->getData()) === 0 || empty($this->redirectRequest->getStatusCode())) {
-            return $this->handleEmptyRedirectRequest();
+        $earlyResponse = $this->loadOrderOrGetEarlyResponse();
+        if ($earlyResponse !== null) {
+            return $earlyResponse;
         }
-
-        if (!$this->redirectRequest->validate()) {
-            $this->logger->addError(sprintf(
-                '[REDIRECT] | [Controller] | [%s:%s] - Signature validation failed',
-                __METHOD__,
-                __LINE__
-            ));
-            $this->messageManager->addErrorMessage(
-                __(self::GENERAL_ERROR_MESSAGE) // phpcs:ignore Magento2.Translation.ConstantUsage
-            );
-            return $this->_redirect('/');
-        }
-
-        $this->order = $this->orderRequestService->getOrderByRequest($this->redirectRequest);
 
         $orderIncrementID = $this->order->getIncrementId();
-        $this->logger->addDebug(__METHOD__ . '|Lock Name| - ' . var_export($orderIncrementID, true));
+        $this->logger->addDebug(__METHOD__ . '|Lock Name| - ' . LogSanitizer::export($orderIncrementID));
         $lockAcquired = $this->lockManager->lockOrder($orderIncrementID, 5);
 
         if (!$lockAcquired) {
@@ -315,6 +317,8 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
             } else {
                 $this->quote->load($this->order->getQuoteId());
             }
+
+            $this->applyFastCheckoutDetails($statusCode);
 
             $this->payment = $this->order->getPayment();
             if ($this->payment) {
@@ -350,6 +354,45 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
     }
 
     /**
+     * Write the iDEAL Fast Checkout details of a successful return to the order, unless the push did so already
+     *
+     * The order is read again first: it was loaded before the order lock, and a push that finished while this
+     * return waited for the lock must not be overwritten. A failure is logged only: the shopper still reaches the
+     * success page and the push applies the details.
+     *
+     * @param int $statusCode
+     *
+     * @return void
+     */
+    private function applyFastCheckoutDetails(int $statusCode): void
+    {
+        $payment = $this->order->getPayment();
+        if ($statusCode !== BuckarooStatusCode::SUCCESS
+            || !$this->order->getId()
+            || $payment === null
+            || $payment->getMethod() !== Ideal::CODE
+        ) {
+            return;
+        }
+
+        try {
+            $this->order = $this->orderRequestService->reloadOrder();
+            $this->fastCheckoutOrderUpdate = $this->fastCheckoutOrderUpdate
+                ?: ObjectManager::getInstance()->get(FastCheckoutOrderUpdate::class);
+            if ($this->fastCheckoutOrderUpdate->apply($this->order, $this->redirectRequest)) {
+                $this->orderRepository->save($this->order);
+            }
+        } catch (\Throwable $e) {
+            $this->logger->addError(sprintf(
+                '[REDIRECT] | [Controller] | [%s:%s] - iDEAL Fast Checkout details not applied | %s',
+                __METHOD__,
+                __LINE__,
+                $e->getMessage()
+            ));
+        }
+    }
+
+    /**
      * Handle redirect with no payment data (e.g. 3DS failure or provider redirect with empty response)
      *
      * @return ResponseInterface
@@ -368,6 +411,76 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
         if ($lastOrder && $lastOrder->getQuoteId()) {
             $this->quoteRecreate->recreateById((int)$lastOrder->getQuoteId());
         }
+        return $this->handleProcessedResponse('checkout/cart');
+    }
+
+    /**
+     * Validate the return and load its order; returns the response to send when processing must stop
+     *
+     * @return ResponseInterface|null
+     * @throws Exception
+     */
+    private function loadOrderOrGetEarlyResponse(): ?ResponseInterface
+    {
+        if (count($this->redirectRequest->getData()) === 0 || empty($this->redirectRequest->getStatusCode())) {
+            return $this->handleEmptyRedirectRequest();
+        }
+
+        if (!$this->redirectRequest->validate()) {
+            $this->logger->addError(sprintf(
+                '[REDIRECT] | [Controller] | [%s:%s] - Signature validation failed',
+                __METHOD__,
+                __LINE__
+            ));
+            $this->messageManager->addErrorMessage(
+                __(self::GENERAL_ERROR_MESSAGE) // phpcs:ignore Magento2.Translation.ConstantUsage
+            );
+            return $this->_redirect('/');
+        }
+
+        try {
+            $order = $this->orderRequestService->getOrderByRequest($this->redirectRequest);
+        } catch (BuckarooException $e) {
+            return $this->handleOrderNotFound($e);
+        }
+
+        // Checked before the order is kept, so nothing after this controller treats the return as one for it
+        if (!$this->transactionMode->matchesOrder($order, $this->redirectRequest)) {
+            $this->logger->addError(sprintf(
+                '[REDIRECT] | [Controller] | [%s:%s] - Return environment does not match the order | order: %s',
+                __METHOD__,
+                __LINE__,
+                $order->getIncrementId()
+            ));
+            $this->messageManager->addErrorMessage(
+                __(self::GENERAL_ERROR_MESSAGE) // phpcs:ignore Magento2.Translation.ConstantUsage
+            );
+            return $this->_redirect('/');
+        }
+
+        $this->order = $order;
+
+        return null;
+    }
+
+    /**
+     * Handle a return whose order cannot be found: nothing to update, send the shopper back to the cart
+     *
+     * @param BuckarooException $exception
+     * @return ResponseInterface
+     */
+    protected function handleOrderNotFound(BuckarooException $exception): ResponseInterface
+    {
+        $this->logger->addError(sprintf(
+            '[REDIRECT] | [Controller] | [%s:%s] - Order not found | invoice: %s | message: %s',
+            __METHOD__,
+            __LINE__,
+            var_export($this->redirectRequest->getInvoiceNumber(), true),
+            $exception->getMessage()
+        ));
+        $this->messageManager->addErrorMessage(
+            __(self::GENERAL_ERROR_MESSAGE) // phpcs:ignore Magento2.Translation.ConstantUsage
+        );
         return $this->handleProcessedResponse('checkout/cart');
     }
 
@@ -603,7 +716,7 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
             $this->payment->getMethod(),
             __METHOD__,
             __LINE__,
-            var_export([
+            LogSanitizer::export([
                 $this->checkoutSession->getLastSuccessQuoteId(),
                 $this->checkoutSession->getLastQuoteId(),
                 $this->checkoutSession->getLastOrderId(),
@@ -611,7 +724,7 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
                 $this->order->getQuoteId(),
                 $this->order->getId(),
                 $this->order->getIncrementId(),
-            ], true)
+            ])
         ));
 
         if ($this->order->getQuoteId()) {
@@ -715,7 +828,7 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
                     $this->payment->getMethod(),
                     __METHOD__,
                     __LINE__,
-                    var_export($pendingStatus, true),
+                    LogSanitizer::export($pendingStatus),
                 ));
                 $this->order->setStatus($pendingStatus);
                 $this->orderRepository->save($this->order);
@@ -831,8 +944,8 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
             __METHOD__,
             __LINE__,
             $statusCode,
-            var_export($isBrowserBack, true),
-            var_export($shouldCancelOnBrowserBack, true)
+            LogSanitizer::export($isBrowserBack),
+            LogSanitizer::export($shouldCancelOnBrowserBack)
         ));
 
         if (!$this->getSkipHandleFailedRecreate()) {
@@ -958,8 +1071,8 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
             $this->payment->getMethod(),
             __METHOD__,
             __LINE__,
-            var_export($isBrowserBack, true),
-            var_export($shouldCancelOnBrowserBack, true)
+            LogSanitizer::export($isBrowserBack),
+            LogSanitizer::export($shouldCancelOnBrowserBack)
         ));
 
         return $this->redirectFailure();
@@ -992,7 +1105,8 @@ class Process extends Action implements HttpPostActionInterface, HttpGetActionIn
         $statusCodeAddErrorMessage[BuckarooStatusCode::CANCELLED_BY_USER]
             = __('Payment cancelled. You can try again using the same or a different payment method.');
 
-        $this->addErrorMessage($statusCodeAddErrorMessage[$statusCode]);
+        // phpcs:ignore Magento2.Translation.ConstantUsage -- Using constant for consistency
+        $this->addErrorMessage($statusCodeAddErrorMessage[$statusCode] ?? __(self::GENERAL_ERROR_MESSAGE));
     }
 
     /**

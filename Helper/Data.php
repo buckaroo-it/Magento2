@@ -1,25 +1,19 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Helper;
 
+use Buckaroo\Magento2\Helper\StoreId;
 use Buckaroo\Magento2\Exception as BuckarooException;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Config\Source\Business;
@@ -225,8 +219,8 @@ class Data extends AbstractHelper
     /**
      * Get the active mode for the given payment method and store.
      *
-     * @param string|null     $paymentMethod
-     * @param string|int|null $store
+     * @param string|null                                            $paymentMethod
+     * @param \Magento\Store\Api\Data\StoreInterface|int|string|null $store
      *
      * @throws BuckarooException
      *
@@ -234,7 +228,7 @@ class Data extends AbstractHelper
      */
     public function getMode(?string $paymentMethod = null, $store = null): int
     {
-        $baseMode = $this->configProviderAccount->getActive();
+        $baseMode = $this->configProviderAccount->getActive($store);
 
         if (!$paymentMethod || !$baseMode) {
             return $baseMode;
@@ -244,13 +238,8 @@ class Data extends AbstractHelper
          * @var AbstractConfigProvider $configProvider
          */
         $configProvider = $this->configProviderMethodFactory->get($paymentMethod);
-        if ($store === null) {
-            $mode = $configProvider->getActive();
-        } else {
-            $mode = $configProvider->getActive($store);
-        }
 
-        return $mode;
+        return $configProvider->getActive($store);
     }
 
     /**
@@ -335,8 +324,8 @@ class Data extends AbstractHelper
             ['value' => 'billink',       'label' => __('Billink')],
             ['value' => 'capayablein3',       'label' => __('In3')],
             ['value' => 'zakelijkoprekening', 'label' => __('Zakelijk op rekening')],
-            ['value' => 'creditcard',       'label' => __('Credit and debit cards')],
-            ['value' => 'creditcards',       'label' => __('Credit and debit cards (Hosted Fields)')],
+            ['value' => 'creditcard',       'label' => __('Credit and Debit Cards')],
+            ['value' => 'creditcards',       'label' => __('Credit and Debit Cards (Hosted Fields)')],
             ['value' => 'eps',       'label' => __('EPS')],
             ['value' => 'giftcards',       'label' => __('Giftcards')],
             ['value' => 'ideal',       'label' => __('iDEAL | Wero')],
@@ -346,10 +335,10 @@ class Data extends AbstractHelper
             ['value' => 'mrcash',       'label' => __('Bancontact')],
             ['value' => 'p24',       'label' => __('Przelewy24')],
             ['value' => 'paylink',       'label' => __('PayLink')],
-            ['value' => 'paypal',       'label' => __('Paypal')],
+            ['value' => 'paypal',       'label' => __('PayPal')],
             ['value' => 'payperemail',       'label' => __('PayPerEmail')],
             ['value' => 'pospayment',       'label' => __('Point of Sale')],
-            ['value' => 'sepadirectdebit',       'label' => __('SEPA direct debit')],
+            ['value' => 'sepadirectdebit',       'label' => __('SEPA Direct Debit')],
             ['value' => 'belfius',       'label' => __('Belfius')],
             ['value' => 'transfer',       'label' => __('Bank Transfer')],
             ['value' => 'trustly',       'label' => __('Trustly')],
@@ -369,7 +358,10 @@ class Data extends AbstractHelper
      */
     public function getOrderStatusByState($order, $orderState)
     {
-        $orderStatus = $order->getPayment()->getMethodInstance()->getConfigData('order_status');
+        $orderStatus = $order->getPayment()->getMethodInstance()->getConfigData(
+            'order_status',
+            StoreId::normalize($order->getStoreId())
+        );
         $states = $order->getConfig()->getStateStatuses($orderState);
 
         if (!$orderStatus || !array_key_exists($orderStatus, $states)) {

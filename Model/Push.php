@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -28,9 +21,16 @@ use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Push\PushProcessorsFactory;
 use Buckaroo\Magento2\Model\Push\PushTransactionType;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Service\Push\KlarnaMorDataRequestPushDetector;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
+use Buckaroo\Magento2\Service\Push\ReceivedTransactionStatusRestorer;
+use Buckaroo\Magento2\Service\Store\StoreEmulator;
 
+/**
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ * @SuppressWarnings(PHPMD.ExcessiveParameterList)
+ */
 class Push implements PushInterface
 {
     /**
@@ -74,13 +74,31 @@ class Push implements PushInterface
     private KlarnaMorDataRequestPushDetector $klarnaMorDataRequestPushDetector;
 
     /**
-     * @param BuckarooLoggerInterface           $logger
-     * @param RequestPushFactory                $requestPushFactory
-     * @param PushProcessorsFactory             $pushProcessorsFactory
-     * @param OrderRequestService               $orderRequestService
-     * @param PushTransactionType               $pushTransactionType
-     * @param LockManagerWrapper                $lockManager
-     * @param KlarnaMorDataRequestPushDetector  $klarnaMorDataRequestPushDetector
+     * @var StoreEmulator|null
+     */
+    private ?StoreEmulator $storeEmulator;
+
+    /**
+     * @var ReceivedTransactionStatusRestorer|null
+     */
+    private $statusRestorer;
+
+    /**
+     * @var TransactionMode
+     */
+    private TransactionMode $transactionMode;
+
+    /**
+     * @param BuckarooLoggerInterface                $logger
+     * @param RequestPushFactory                     $requestPushFactory
+     * @param PushProcessorsFactory                  $pushProcessorsFactory
+     * @param OrderRequestService                    $orderRequestService
+     * @param PushTransactionType                    $pushTransactionType
+     * @param LockManagerWrapper                     $lockManager
+     * @param KlarnaMorDataRequestPushDetector       $klarnaMorDataRequestPushDetector
+     * @param StoreEmulator|null                     $storeEmulator
+     * @param ReceivedTransactionStatusRestorer|null $statusRestorer
+     * @param TransactionMode|null                   $transactionMode
      */
     public function __construct(
         BuckarooLoggerInterface $logger,
@@ -89,7 +107,10 @@ class Push implements PushInterface
         OrderRequestService $orderRequestService,
         PushTransactionType $pushTransactionType,
         LockManagerWrapper $lockManager,
-        KlarnaMorDataRequestPushDetector $klarnaMorDataRequestPushDetector
+        KlarnaMorDataRequestPushDetector $klarnaMorDataRequestPushDetector,
+        ?StoreEmulator $storeEmulator = null,
+        ?ReceivedTransactionStatusRestorer $statusRestorer = null,
+        ?TransactionMode $transactionMode = null
     ) {
         $this->logger = $logger;
         $this->pushRequest = $requestPushFactory->create();
@@ -98,6 +119,9 @@ class Push implements PushInterface
         $this->pushTransactionType = $pushTransactionType;
         $this->lockManager = $lockManager;
         $this->klarnaMorDataRequestPushDetector = $klarnaMorDataRequestPushDetector;
+        $this->storeEmulator = $storeEmulator;
+        $this->statusRestorer = $statusRestorer;
+        $this->transactionMode = $transactionMode ?? new TransactionMode();
     }
 
     /**
@@ -148,6 +172,9 @@ class Push implements PushInterface
         }
 
         try {
+            // The order was read before the lock: read it again so changes made meanwhile are not overwritten
+            $order = $this->orderRequestService->reloadOrder();
+
             // Validate Signature
             $store = $order->getStore();
             $validSignature = $this->pushRequest->validate($store);
@@ -158,18 +185,84 @@ class Push implements PushInterface
                 throw new BuckarooException(__('Signature from push is incorrect'));
             }
 
-            // Get Push Transaction Type
-            $pushTransactionType = $this->pushTransactionType->getPushTransactionType($this->pushRequest, $order);
+            if (!$this->transactionMode->matchesOrder($order, $this->pushRequest)) {
+                $this->logger->addDebug(sprintf(
+                    '[PUSH] | [Webapi] | [%s:%s] - Push environment does not match the order | order: %s',
+                    __METHOD__,
+                    __LINE__,
+                    $orderIncrementID
+                ));
+                throw new BuckarooException(__('Push does not match the order'));
+            }
 
-            // Process Push
-            $pushProcessor = $this->pushProcessorsFactory->get($pushTransactionType);
-            return $pushProcessor->processPush($this->pushRequest);
+            // Process Push in the order's store scope
+            return $this->processPushInStoreScope($order);
         } catch (\Throwable $e) {
             $this->logger->addDebug(__METHOD__ . '|Exception|' . $e->getMessage());
             throw $e;
         } finally {
             $this->lockManager->unlockOrder($orderIncrementID);
             $this->logger->addDebug(__METHOD__ . '|Lock released|');
+        }
+    }
+
+    /**
+     * Run the push processor with the order's store emulated
+     *
+     * The push arrives on rest/V1/buckaroo/push, a REST route with no store code and no store
+     * cookie, so Magento\Webapi\Controller\PathProcessor never calls setCurrentStore() and the
+     * ambient store is the default store view of the default website. Everything the processor
+     * chain reads without an explicit store — order statuses, invoice handling, order and invoice
+     * emails, plus any third-party observer it triggers — would resolve against that store instead
+     * of the one the order was placed in.
+     *
+     * This mirrors how Magento itself crosses the same boundary (Order\Email\Sender\*,
+     * Order\Pdf\*, Payment\Helper\Data). It is a safety net, not a substitute for passing the
+     * store to a known reader.
+     *
+     * Emulation deliberately starts only after the signature has been validated: the SDK verifies
+     * the push against the URI built by UrlInterface::getDirectUrl(), and emulating a store with a
+     * different base URL would change that URI and break validation.
+     *
+     * @param \Magento\Sales\Model\Order $order
+     *
+     * @throws \Throwable
+     *
+     * @return bool
+     */
+    private function processPushInStoreScope($order): bool
+    {
+        if ($this->storeEmulator === null) {
+            return $this->runPushProcessor($order);
+        }
+
+        return $this->storeEmulator->emulate(
+            $order->getStoreId(),
+            function () use ($order) {
+                return $this->runPushProcessor($order);
+            }
+        );
+    }
+
+    /**
+     * Resolve the push transaction type and hand the push to its processor
+     *
+     * @param \Magento\Sales\Model\Order $order
+     *
+     * @throws \Throwable
+     *
+     * @return bool
+     */
+    private function runPushProcessor($order): bool
+    {
+        $pushTransactionType = $this->pushTransactionType->getPushTransactionType($this->pushRequest, $order);
+        $pushProcessor = $this->pushProcessorsFactory->get($pushTransactionType);
+
+        try {
+            return $pushProcessor->processPush($this->pushRequest);
+        } catch (\Throwable $e) {
+            $this->restoreRecordedTransactionStatus($pushProcessor);
+            throw $e;
         }
     }
 
@@ -204,5 +297,44 @@ class Push implements PushInterface
         }
 
         return false;
+    }
+
+    /**
+     * Put back the received status the failed push stored
+     *
+     * So Buckaroo's retry is applied instead of acknowledged as a duplicate.
+     *
+     * @param mixed $pushProcessor
+     *
+     * @return void
+     */
+    private function restoreRecordedTransactionStatus($pushProcessor): void
+    {
+        if ($this->statusRestorer === null || !method_exists($pushProcessor, 'getRecordedTransactionStatus')) {
+            return;
+        }
+
+        $recorded = $pushProcessor->getRecordedTransactionStatus();
+        if ($recorded === null) {
+            return;
+        }
+
+        try {
+            $this->statusRestorer->restore($recorded);
+            $this->logger->addDebug(sprintf(
+                '[PUSH] | [Webapi] | [%s:%s] - Push not applied; received status of %s removed for the retry',
+                __METHOD__,
+                __LINE__,
+                $recorded['transaction_key']
+            ));
+        } catch (\Throwable $e) {
+            $this->logger->addError(sprintf(
+                '[PUSH] | [Webapi] | [%s:%s] - Could not remove the received status of %s: %s',
+                __METHOD__,
+                __LINE__,
+                $recorded['transaction_key'],
+                $e->getMessage()
+            ));
+        }
     }
 }

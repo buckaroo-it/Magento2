@@ -1,22 +1,15 @@
 <?php
 // phpcs:ignoreFile
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 namespace Buckaroo\Magento2\Test\Unit\Model\ConfigProvider\Method;
 
@@ -57,11 +50,10 @@ class FactoryTest extends BaseTest
     {
         $instance = $this->getInstance(['configProviders' => [['type' => 'some_model', 'model' => 'some_model']]]);
 
-        try {
-            $instance->get('invalid_type');
-        } catch (Exception $e) {
-            $this->assertEquals('Unknown ConfigProvider type requested: invalid_type.', $e->getMessage());
-        }
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('Unknown ConfigProvider type requested: invalid_type.');
+
+        $instance->get('invalid_type');
     }
 
     /**
@@ -93,11 +85,10 @@ class FactoryTest extends BaseTest
     {
         $instance = $this->getInstance();
 
-        try {
-            $instance->get('');
-        } catch (\LogicException $e) {
-            $this->assertEquals('ConfigProvider adapter is not set.', $e->getMessage());
-        }
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('ConfigProvider adapter is not set.');
+
+        $instance->get('');
     }
 
     /**
@@ -127,16 +118,15 @@ class FactoryTest extends BaseTest
     }
 
     /**
-     * Test what happens where there are no ConfigProviders
+     * has() refuses to answer when no ConfigProviders are configured.
      */
     public function testHasNoProviders()
     {
         $instance = $this->getInstance();
 
-        try {
-            $instance->has('');
-        } catch (\LogicException $e) {
-            $this->assertEquals('ConfigProvider adapter is not set.', $e->getMessage());
-        }
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('ConfigProvider adapter is not set.');
+
+        $instance->has('');
     }
 }

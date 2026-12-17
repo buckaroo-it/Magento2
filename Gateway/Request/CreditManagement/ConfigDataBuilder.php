@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -56,14 +49,16 @@ class ConfigDataBuilder extends AbstractDataBuilder
             $this->getPayment()->getMethod()
         );
 
+        $storeId = $this->getStoreId();
+
         $data = [
-            'dueDate'      => $this->getDueDate(),
-            'schemeKey'    => $this->config->getSchemeKey(),
-            'maxStepIndex' => $this->config->getMaxStepIndex(),
+            'dueDate'      => $this->getDueDate($storeId),
+            'schemeKey'    => $this->config->getSchemeKey($storeId),
+            'maxStepIndex' => $this->config->getMaxStepIndex($storeId),
         ];
 
-        if ($this->config->getPaymentMethodAfterExpiry() != null) {
-            $data['allowedServicesAfterDueDate'] = $this->getPaymentMethodsAfterExpiry();
+        if ($this->config->getPaymentMethodAfterExpiry($storeId) != null) {
+            $data['allowedServicesAfterDueDate'] = $this->getPaymentMethodsAfterExpiry($storeId);
         }
         return $data;
     }
@@ -71,11 +66,13 @@ class ConfigDataBuilder extends AbstractDataBuilder
     /**
      * Get payment methods
      *
+     * @param int|null $storeId
+     *
      * @return string
      */
-    protected function getPaymentMethodsAfterExpiry(): string
+    protected function getPaymentMethodsAfterExpiry(?int $storeId = null): string
     {
-        $methods = $this->config->getPaymentMethodAfterExpiry();
+        $methods = $this->config->getPaymentMethodAfterExpiry($storeId);
         if (is_array($methods)) {
             return implode(',', $methods);
         }
@@ -85,11 +82,14 @@ class ConfigDataBuilder extends AbstractDataBuilder
     /**
      * Get transfer due date
      *
+     * @param int|null $storeId
+     *
      * @return string
+     * @throws \DateMalformedStringException
      */
-    protected function getDueDate(): string
+    protected function getDueDate(?int $storeId = null): string
     {
-        $dueDays = abs((float)$this->config->getCm3DueDate());
+        $dueDays = abs((float)$this->config->getCm3DueDate($storeId));
         return (new \DateTime())
             ->modify("+{$dueDays} day")
             ->format('Y-m-d');

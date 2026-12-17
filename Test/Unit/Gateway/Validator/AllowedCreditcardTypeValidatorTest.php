@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -49,7 +42,7 @@ class AllowedCreditcardTypeValidatorTest extends \Buckaroo\Magento2\Test\BaseTes
         $created = [];
         $resultFactory = $this->getFakeMock(ResultInterfaceFactory::class)->onlyMethods(['create'])->getMock();
         $resultFactory->method('create')->willReturnCallback(function ($data) use (&$created) {
-            $created[] = $data['isValid'];
+            $created[] = $data;
             return $this->getFakeMock(ResultInterface::class)->getMock();
         });
 
@@ -61,20 +54,65 @@ class AllowedCreditcardTypeValidatorTest extends \Buckaroo\Magento2\Test\BaseTes
         $validator = new AllowedCreditcardTypeValidator($resultFactory, $config);
         $validator->validate(['payment' => $payment, 'storeId' => 2]);
 
-        $this->assertSame([$isValid], $created);
+        $this->assertSame($isValid, $created[0]['isValid']);
+
+        if ($cardType === null || $cardType === '') {
+            $this->assertSame(
+                'A credit card or debit card brand must be provided.',
+                (string)$created[0]['failsDescription'][0]
+            );
+        }
+    }
+
+    /**
+     * @param mixed $cardType
+     * @param bool  $isValid
+     */
+    #[DataProvider('quoteCardTypeProvider')]
+    public function testQuotePaymentMayLackABrandUntilTheOrderIsPlaced($cardType, bool $isValid): void
+    {
+        $config = $this->getFakeMock(Creditcard::class)->onlyMethods(['getAllowedCreditcards'])->getMock();
+        $config->method('getAllowedCreditcards')->willReturn('visa,mastercard');
+
+        $created = [];
+        $resultFactory = $this->getFakeMock(ResultInterfaceFactory::class)->onlyMethods(['create'])->getMock();
+        $resultFactory->method('create')->willReturnCallback(function ($data) use (&$created) {
+            $created[] = $data;
+            return $this->getFakeMock(ResultInterface::class)->getMock();
+        });
+
+        $payment = $this->getFakeMock(\Magento\Quote\Model\Quote\Payment::class)
+            ->onlyMethods(['getAdditionalInformation'])
+            ->getMock();
+        $payment->method('getAdditionalInformation')->willReturnMap([['card_type', $cardType]]);
+
+        $validator = new AllowedCreditcardTypeValidator($resultFactory, $config);
+        $validator->validate(['payment' => $payment, 'storeId' => 2]);
+
+        $this->assertSame($isValid, $created[0]['isValid']);
+    }
+
+    public static function quoteCardTypeProvider(): array
+    {
+        return [
+            'no brand chosen yet'       => [null, true],
+            'empty brand'               => ['', true],
+            'allowed brand'             => ['visa', true],
+            'brand that is not allowed' => ['amex', false],
+        ];
     }
 
     public static function cardTypeProvider(): array
     {
         return [
-            'allowed brand'                   => ['visa', 'visa,mastercard', true],
-            'allowed brand in another case'   => ['MasterCard', 'visa,mastercard', true],
-            'brand that is not allowed'       => ['amex', 'visa,mastercard', false],
-            'no brands allowed'               => ['visa', null, false],
-            'part of an allowed code'         => ['vis', 'visa,mastercard', false],
-            'not a single value'              => [['visa'], 'visa,mastercard', false],
-            'no brand chosen'                 => [null, 'visa,mastercard', true],
-            'empty brand'                     => ['', 'visa,mastercard', true],
+            'allowed brand'                 => ['visa', 'visa,mastercard', true],
+            'allowed brand in another case' => ['MasterCard', 'visa,mastercard', true],
+            'brand that is not allowed'     => ['amex', 'visa,mastercard', false],
+            'no brands allowed'             => ['visa', null, false],
+            'part of an allowed code'       => ['vis', 'visa,mastercard', false],
+            'not a single value'            => [['visa'], 'visa,mastercard', false],
+            'no brand chosen'               => [null, 'visa,mastercard', false],
+            'empty brand'                   => ['', 'visa,mastercard', false],
         ];
     }
 }

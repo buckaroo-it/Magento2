@@ -1,22 +1,15 @@
 <?php
 
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test\Unit\Service\CreditManagement\ServiceParameters;
@@ -30,9 +23,17 @@ class CreateCreditNoteTest extends BaseTest
 {
     protected $instanceClass = CreateCreditNote::class;
 
+    /**
+     * The credit note parameters for a fixed order.
+     */
     public function testGet()
     {
-        $orderMock = $this->getFakeMock(Order::class)->getMock();
+        $orderMock = $this->getFakeMock(Order::class)
+            ->onlyMethods(['getGrandTotal', 'getTaxAmount', 'getIncrementId'])
+            ->getMock();
+        $orderMock->method('getGrandTotal')->willReturn(121.00);
+        $orderMock->method('getTaxAmount')->willReturn(21.00);
+        $orderMock->method('getIncrementId')->willReturn('000000042');
 
         $infoInstanceMock = $this->getFakeMock(Payment::class)
             ->onlyMethods(['getAdditionalInformation', 'getOrder'])
@@ -43,20 +44,42 @@ class CreateCreditNoteTest extends BaseTest
         $infoInstanceMock->method('getOrder')->willReturn($orderMock);
 
         $instance = $this->getInstance();
-        $result = $instance->get($infoInstanceMock);
 
-        $this->assertIsArray($result);
-        $this->assertEquals('CreditManagement3', $result['Name']);
-        $this->assertEquals('CreateCreditNote', $result['Action']);
-        $this->assertEquals(1, $result['Version']);
-        $this->assertCount(4, $result['RequestParameter']);
+        // Retry if the day changes during the call, so the expected date stays exact.
+        do {
+            $today = date('Y-m-d');
+            $result = $instance->get($infoInstanceMock);
+        } while ($today !== date('Y-m-d'));
 
-        $possibleParameters = ['InvoiceAmount', 'InvoiceAmountVat', 'InvoiceDate', 'OriginalInvoiceNumber'];
+        $this->assertSame(
+            [
+                'Name'             => 'CreditManagement3',
+                'Action'           => 'CreateCreditNote',
+                'Version'          => 1,
+                'RequestParameter' => [
+                    ['_' => 121.00, 'Name' => 'InvoiceAmount'],
+                    ['_' => 21.00, 'Name' => 'InvoiceAmountVat'],
+                    ['_' => $today, 'Name' => 'InvoiceDate'],
+                    ['_' => '000000042', 'Name' => 'OriginalInvoiceNumber'],
+                ],
+            ],
+            $result
+        );
+    }
 
-        foreach ($result['RequestParameter'] as $array) {
-            $this->assertArrayHasKey('_', $array);
-            $this->assertArrayHasKey('Name', $array);
-            $this->assertTrue(in_array($array['Name'], $possibleParameters));
-        }
+    /**
+     * Without a stored invoice key there is no credit note to create.
+     */
+    public function testGetReturnsEmptyWithoutInvoiceKey()
+    {
+        $infoInstanceMock = $this->getFakeMock(Payment::class)
+            ->onlyMethods(['getAdditionalInformation', 'getOrder'])
+            ->getMock();
+        $infoInstanceMock->method('getAdditionalInformation')
+            ->with('buckaroo_cm3_invoice_key')
+            ->willReturn('');
+        $infoInstanceMock->expects($this->never())->method('getOrder');
+
+        $this->assertSame([], $this->getInstance()->get($infoInstanceMock));
     }
 }

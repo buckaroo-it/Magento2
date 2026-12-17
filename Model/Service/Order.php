@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Model\Service;
@@ -33,6 +26,7 @@ use Magento\Sales\Model\Order as MagentoOrder;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Api\StoreRepositoryInterface;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
+use Buckaroo\Magento2\Service\Order\CancelGuard;
 use Magento\Sales\Model\ResourceModel\Order\CollectionFactory;
 use Buckaroo\Magento2\Helper\Data;
 use Magento\Framework\App\ResourceConnection;
@@ -43,6 +37,11 @@ use Magento\Framework\DB\Sql\Expression;
  */
 class Order
 {
+    /**
+     * @var CancelGuard|null
+     */
+    private ?CancelGuard $cancelGuard = null;
+
     /**
      * Days past the due date that the expiry crons still act on an order.
      *
@@ -333,6 +332,59 @@ class Order
      * @return bool
      */
     public function cancel(MagentoOrder $order, ?int $statusCode, ?string $statusMessage = null): bool
+    {
+        if (!$order->getId()) {
+            return $this->cancelUnlocked($order, $statusCode, $statusMessage);
+        }
+
+        // Under the order lock the push uses, on the order as it is now: a push may have paid it meanwhile
+        $result = $this->getCancelGuard()->runLocked(
+            (int)$order->getId(),
+            'payment failed or expired',
+            function (MagentoOrder $freshOrder) use ($statusCode, $statusMessage) {
+                if ($freshOrder->getState() !== MagentoOrder::STATE_CANCELED) {
+                    $blocker = $this->getCancelGuard()->getCancelBlocker($freshOrder);
+                    if ($blocker !== null && $freshOrder->getPayment()->getMethod() !== 'buckaroo_magento2_payperemail') {
+                        $this->logger->addDebug(sprintf(
+                            '[CANCEL_ORDER] | [Service] | [%s:%s] - Not cancelling order %s: %s',
+                            __METHOD__,
+                            __LINE__,
+                            $freshOrder->getIncrementId(),
+                            $blocker
+                        ));
+                        return false;
+                    }
+                }
+
+                return $this->cancelUnlocked($freshOrder, $statusCode, $statusMessage);
+            }
+        );
+
+        return $result === true;
+    }
+
+    /**
+     * Get cancel guard
+     *
+     * @return CancelGuard
+     */
+    private function getCancelGuard(): CancelGuard
+    {
+        return $this->cancelGuard ??= \Magento\Framework\App\ObjectManager::getInstance()->get(CancelGuard::class);
+    }
+
+    /**
+     * Cancel the order as given, without taking the order lock
+     *
+     * @param MagentoOrder $order
+     * @param int|null     $statusCode
+     * @param string|null  $statusMessage
+     *
+     * @throws LocalizedException
+     *
+     * @return bool
+     */
+    private function cancelUnlocked(MagentoOrder $order, ?int $statusCode, ?string $statusMessage = null): bool
     {
         $paymentMethodCode = $order->getPayment()->getMethod();
         $paymentMethodName = str_replace('buckaroo_magento2_', '', $paymentMethodCode);

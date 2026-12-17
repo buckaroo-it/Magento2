@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -23,6 +16,8 @@ namespace Buckaroo\Magento2\Test\Unit\Gateway\Request\BasicParameter;
 
 use Buckaroo\Magento2\Gateway\Helper\SubjectReader;
 use Buckaroo\Magento2\Gateway\Request\BasicParameter\ReturnUrlDataBuilder;
+use Buckaroo\Magento2\Service\Store\PushUrlBuilder;
+use Buckaroo\Magento2\Service\Store\StoreUrlBuilder;
 use Buckaroo\Magento2\Test\Unit\Gateway\Request\AbstractDataBuilderTest;
 use Magento\Framework\Data\Form\FormKey;
 use Magento\Framework\UrlInterface;
@@ -46,6 +41,16 @@ class ReturnUrlDataBuilderTest extends AbstractDataBuilderTest
     private $urlBuilderMock;
 
     /**
+     * @var StoreUrlBuilder|MockObject
+     */
+    private $storeUrlBuilderMock;
+
+    /**
+     * @var PushUrlBuilder|MockObject
+     */
+    private $pushUrlBuilderMock;
+
+    /**
      * @inheritdoc
      */
     protected function setUp(): void
@@ -56,7 +61,16 @@ class ReturnUrlDataBuilderTest extends AbstractDataBuilderTest
 
         $this->urlBuilderMock = $this->createMock(UrlInterface::class);
 
-        $this->returnUrlDataBuilder = new ReturnUrlDataBuilder($this->urlBuilderMock, $this->formKeyMock);
+        $this->pushUrlBuilderMock = $this->createMock(PushUrlBuilder::class);
+
+        $this->storeUrlBuilderMock = $this->createMock(StoreUrlBuilder::class);
+
+        $this->returnUrlDataBuilder = new ReturnUrlDataBuilder(
+            $this->urlBuilderMock,
+            $this->formKeyMock,
+            $this->pushUrlBuilderMock,
+            $this->storeUrlBuilderMock
+        );
     }
 
     /**
@@ -66,29 +80,31 @@ class ReturnUrlDataBuilderTest extends AbstractDataBuilderTest
     {
         $formKey = 'test_form_key';
         $storeId = 1;
-        $pushPath = 'rest/V1/buckaroo/push';
-        $pushUrl = 'https://example.com/' . $pushPath;
+        $pushUrl = 'https://example.com/rest/default/V1/buckaroo/push';
 
         $this->formKeyMock->method('getFormKey')
             ->willReturn($formKey);
 
-        $this->urlBuilderMock->expects($this->atLeastOnce())->method('getDirectUrl')
-            ->willReturnOnConsecutiveCalls('http://example.com/buckaroo/redirect/process', $pushUrl, $pushUrl);
+        $this->storeUrlBuilderMock->expects($this->once())->method('getUrl')
+            ->with($storeId, 'buckaroo/redirect/process')
+            ->willReturn('http://example.com/buckaroo/redirect/process');
 
-        $this->urlBuilderMock->method('setScope')
+        $this->pushUrlBuilderMock->expects($this->once())
+            ->method('getPushUrl')
             ->with($storeId)
-            ->willReturnSelf();
-
-        $this->urlBuilderMock->method('getDirectUrl')
-            ->willReturnMap(
-                [
-                    [$pushPath, [], $pushUrl],
-                    [$pushPath, [], $pushUrl]
-                ]
-            );
+            ->willReturn($pushUrl);
 
         $this->orderMock->method('getStoreId')
             ->willReturn($storeId);
+
+        $store = $this->createMock(\Magento\Store\Model\Store::class);
+        $store->method('getCode')->willReturn('second_store');
+        $this->orderMock->method('getStore')->willReturn($store);
+
+        // The gateway returns the shopper with a cross-site POST, so the SameSite=Lax store cookie
+        // is not sent. Naming the store in the URL is what keeps the redirect controller - and the
+        // URL it sends the shopper to - in the order's store rather than the default one.
+        $expectedReturnUrl = 'http://example.com/buckaroo/redirect/process?___store=second_store';
 
         $paymentDOMock = $this->getPaymentDOMock();
 
@@ -96,10 +112,10 @@ class ReturnUrlDataBuilderTest extends AbstractDataBuilderTest
 
         $this->assertEquals(
             [
-                'returnURL'       => 'http://example.com/buckaroo/redirect/process',
-                'returnURLError'  => 'http://example.com/buckaroo/redirect/process',
-                'returnURLCancel' => 'http://example.com/buckaroo/redirect/process',
-                'returnURLReject' => 'http://example.com/buckaroo/redirect/process',
+                'returnURL'       => $expectedReturnUrl,
+                'returnURLError'  => $expectedReturnUrl,
+                'returnURLCancel' => $expectedReturnUrl,
+                'returnURLReject' => $expectedReturnUrl,
                 'pushURL'         => $pushUrl,
                 'pushURLFailure'  => $pushUrl
             ],

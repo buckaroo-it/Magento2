@@ -12,9 +12,12 @@ use Buckaroo\Magento2\Model\Push\PushProcessorsFactory;
 use Buckaroo\Magento2\Model\Push\PushProcessorInterface;
 use Buckaroo\Magento2\Model\Push\PushTransactionType;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Service\Push\KlarnaMorDataRequestPushDetector;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
+use Buckaroo\Magento2\Service\Store\StoreEmulator;
 use Magento\Sales\Model\Order;
+use Magento\Sales\Model\Order\Payment;
 use Magento\Store\Model\Store;
 use PHPUnit\Framework\MockObject\MockObject;
 
@@ -49,6 +52,12 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
     /** @var MockObject|PushRequestInterface */
     private $pushRequestMock;
 
+    /** @var MockObject|StoreEmulator */
+    private $storeEmulatorMock;
+
+    /** @var mixed The store StoreEmulator::emulate() was asked to emulate */
+    private $emulatedStore;
+
     public function setUp(): void
     {
         parent::setUp();
@@ -64,6 +73,18 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
 
         $this->pushRequestMock = $this->getFakeMock(PushRequestInterface::class)->getMock();
         $this->requestPushFactoryMock->method('create')->willReturn($this->pushRequestMock);
+
+        // Run the callback straight through, so these tests exercise the processor chain rather
+        // than the emulation itself. Without an explicit stub the auto-generated mock would return
+        // null and never invoke the callback.
+        $this->emulatedStore = false;
+        $this->storeEmulatorMock = $this->getFakeMock(StoreEmulator::class)->getMock();
+        $this->storeEmulatorMock->method('emulate')->willReturnCallback(
+            function ($store, callable $callback) {
+                $this->emulatedStore = $store;
+                return $callback();
+            }
+        );
     }
 
     public function getInstance(array $args = []): Push
@@ -76,6 +97,8 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
             'pushTransactionType' => $this->pushTransactionTypeMock,
             'lockManager' => $this->lockManagerMock,
             'klarnaMorDataRequestPushDetector' => $this->klarnaMorDataRequestPushDetectorMock,
+            'storeEmulator' => $this->storeEmulatorMock,
+            'transactionMode' => new TransactionMode(),
         ] + $args);
     }
 
@@ -86,10 +109,16 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $orderMock = $this->getFakeMock(Order::class)->getMock();
         $orderMock->method('getIncrementId')->willReturn('123456');
         $orderMock->method('getStore')->willReturn($storeMock);
+        // Deliberately a string: Order::getStoreId() is annotated int|null but returns a string.
+        $orderMock->method('getStoreId')->willReturn('2');
 
         $this->orderRequestServiceMock->expects($this->once())
             ->method('getOrderByRequest')
             ->with($this->pushRequestMock)
+            ->willReturn($orderMock);
+        // The order is read again once the lock is held
+        $this->orderRequestServiceMock->expects($this->once())
+            ->method('reloadOrder')
             ->willReturn($orderMock);
 
         $this->lockManagerMock->expects($this->once())
@@ -126,6 +155,9 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $result = $instance->receivePush();
 
         $this->assertTrue($result);
+        // The processor chain must run in the order's own store, not the ambient one. The push
+        // route carries no store code, so without this the whole chain reads the default view.
+        $this->assertSame('2', $this->emulatedStore);
     }
 
     public function testReceivePushInvalidSignature()
@@ -137,6 +169,7 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $orderMock->method('getStore')->willReturn($storeMock);
 
         $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
         $this->lockManagerMock->method('lockOrder')->willReturn(true);
 
         $this->pushRequestMock->method('validate')->with($storeMock)->willReturn(false);
@@ -151,12 +184,45 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $instance->receivePush();
     }
 
+    public function testReceivePushRefusesATestPushForALiveOrder()
+    {
+        $storeMock = $this->getFakeMock(Store::class)->getMock();
+
+        $paymentMock = $this->getFakeMock(Payment::class)->onlyMethods(['getAdditionalInformation'])->getMock();
+        $paymentMock->method('getAdditionalInformation')
+            ->with(TransactionMode::ORDER_TRANSACTION_MODE)
+            ->willReturn(TransactionMode::MODE_LIVE);
+
+        $orderMock = $this->getFakeMock(Order::class)->getMock();
+        $orderMock->method('getIncrementId')->willReturn('123456');
+        $orderMock->method('getStore')->willReturn($storeMock);
+        $orderMock->method('getPayment')->willReturn($paymentMock);
+
+        $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
+        $this->lockManagerMock->method('lockOrder')->willReturn(true);
+
+        $this->pushRequestMock->method('validate')->with($storeMock)->willReturn(true);
+        $this->pushRequestMock->method('isTest')->willReturn(true);
+
+        $this->pushProcessorsFactoryMock->expects($this->never())->method('get');
+        $this->lockManagerMock->expects($this->once())->method('unlockOrder')->with('123456');
+
+        $instance = $this->getInstance();
+
+        $this->expectException(BuckarooException::class);
+        $this->expectExceptionMessage('Push does not match the order');
+
+        $instance->receivePush();
+    }
+
     public function testReceivePushLockNotAcquired()
     {
         $orderMock = $this->getFakeMock(Order::class)->getMock();
         $orderMock->method('getIncrementId')->willReturn('123456');
 
         $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
         $this->lockManagerMock->expects($this->exactly(5))
             ->method('lockOrder')
             ->with('123456', 1)
@@ -182,6 +248,7 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $orderMock->method('getStore')->willReturn($storeMock);
 
         $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
         $this->lockManagerMock->method('lockOrder')->willReturn(true);
 
         $this->pushRequestMock->method('validate')->with($storeMock)->willReturn(true);
@@ -205,6 +272,7 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $orderMock->method('getIncrementId')->willReturn('123456');
 
         $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
         $this->lockManagerMock->expects($this->once())
             ->method('isGatewayRequestInProgress')
             ->with('123456')
@@ -228,6 +296,7 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $orderMock->method('getIncrementId')->willReturn('123456');
 
         $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
         $this->lockManagerMock->expects($this->exactly(2))
             ->method('isGatewayRequestInProgress')
             ->willReturnOnConsecutiveCalls(false, true);
@@ -251,6 +320,7 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $orderMock->method('getStore')->willReturn($storeMock);
 
         $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
         $this->lockManagerMock->method('isGatewayRequestInProgress')->willReturn(false);
         $this->lockManagerMock->expects($this->exactly(3))
             ->method('lockOrder')
@@ -268,5 +338,55 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->lockManagerMock->expects($this->once())->method('unlockOrder')->with('123456');
 
         $this->assertTrue($this->getInstance()->receivePush());
+    }
+
+    /**
+     * Arrange a push that reaches the processor; returns the processor mock
+     */
+    private function arrangePushReachingProcessor(): \Buckaroo\Magento2\Model\Push\DefaultProcessor
+    {
+        $orderMock = $this->getFakeMock(Order::class)->getMock();
+        $orderMock->method('getIncrementId')->willReturn('123456');
+        $orderMock->method('getStore')->willReturn($this->getFakeMock(Store::class)->getMock());
+        $orderMock->method('getStoreId')->willReturn('1');
+        $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
+        $this->lockManagerMock->method('lockOrder')->willReturn(true);
+        $this->pushRequestMock->method('validate')->willReturn(true);
+        $this->pushTransactionTypeMock->method('getPushTransactionType')
+            ->willReturn($this->getFakeMock(PushTransactionType::class)->getMock());
+
+        $processorMock = $this->getFakeMock(\Buckaroo\Magento2\Model\Push\DefaultProcessor::class)
+            ->onlyMethods(['processPush', 'getRecordedTransactionStatus'])
+            ->getMock();
+        $this->pushProcessorsFactoryMock->method('get')->willReturn($processorMock);
+
+        return $processorMock;
+    }
+
+    public function testAPushThatFailsToApplyRemovesTheStatusItRecorded(): void
+    {
+        $recorded = ['payment_id' => 7, 'transaction_key' => 'KEY1', 'had_previous' => false, 'previous' => null];
+        $processorMock = $this->arrangePushReachingProcessor();
+        $processorMock->method('processPush')->willThrowException(new \RuntimeException('order save failed'));
+        $processorMock->method('getRecordedTransactionStatus')->willReturn($recorded);
+
+        $restorer = $this->createMock(\Buckaroo\Magento2\Service\Push\ReceivedTransactionStatusRestorer::class);
+        $restorer->expects($this->once())->method('restore')->with($recorded);
+        $this->lockManagerMock->expects($this->once())->method('unlockOrder')->with('123456');
+
+        $this->expectException(\RuntimeException::class);
+        $this->getInstance(['statusRestorer' => $restorer])->receivePush();
+    }
+
+    public function testAPushThatIsAppliedKeepsTheStatusItRecorded(): void
+    {
+        $processorMock = $this->arrangePushReachingProcessor();
+        $processorMock->method('processPush')->willReturn(true);
+
+        $restorer = $this->createMock(\Buckaroo\Magento2\Service\Push\ReceivedTransactionStatusRestorer::class);
+        $restorer->expects($this->never())->method('restore');
+
+        $this->assertTrue($this->getInstance(['statusRestorer' => $restorer])->receivePush());
     }
 }

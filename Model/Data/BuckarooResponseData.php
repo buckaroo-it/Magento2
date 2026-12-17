@@ -5,8 +5,9 @@ namespace Buckaroo\Magento2\Model\Data;
 use Buckaroo\Magento2\Api\Data\BuckarooResponseDataInterface;
 use Buckaroo\Transaction\Response\TransactionResponse;
 use Magento\Framework\Api\AbstractSimpleObject;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
-class BuckarooResponseData extends AbstractSimpleObject implements BuckarooResponseDataInterface
+class BuckarooResponseData extends AbstractSimpleObject implements BuckarooResponseDataInterface, ResetAfterRequestInterface
 {
     /**
      * @var TransactionResponse
@@ -34,5 +35,15 @@ class BuckarooResponseData extends AbstractSimpleObject implements BuckarooRespo
     {
         $this->transactionResponse = $transactionResponse;
         return $this;
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->transactionResponse = null;
     }
 }

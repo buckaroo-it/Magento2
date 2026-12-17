@@ -1,22 +1,15 @@
 <?php
 
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test\Unit\Model\ConfigProvider\Method;
@@ -226,5 +219,23 @@ class PayPerEmailTest extends BaseTest
         $result = $instance->isVisibleForAreaCode($areaCode);
 
         $this->assertEquals($expected, $result);
+    }
+
+    /**
+     * Visibility and cancel-on-order-cancel are store-view settings; callers that have the
+     * order or quote pass its store, since admin, cron and push do not run in it.
+     */
+    public function testVisibilityAndCancelReadTheGivenStore()
+    {
+        $scopeConfigMock = $this->getMockBuilder(ScopeConfigInterface::class)->getMock();
+        $scopeConfigMock->method('getValue')->willReturnMap([
+            ['payment/buckaroo_magento2_payperemail/visible_front_back', ScopeInterface::SCOPE_STORE, 4, 'backend'],
+            ['payment/buckaroo_magento2_payperemail/cancel_ppe', ScopeInterface::SCOPE_STORE, 4, '1'],
+        ]);
+
+        $instance = $this->getInstance(['scopeConfig' => $scopeConfigMock]);
+
+        $this->assertTrue($instance->isVisibleForAreaCode('adminhtml', 4));
+        $this->assertSame('1', $instance->getCancelPpe(4));
     }
 }

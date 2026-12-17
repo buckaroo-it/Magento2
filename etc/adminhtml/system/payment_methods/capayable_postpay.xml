@@ -1,21 +1,14 @@
 <?xml version="1.0"?>
 <!--
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  -->
 <include xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_include.xsd">
     <!-- Capayable Postpay Payment method group -->
@@ -106,7 +99,7 @@
             <field id="min_amount" translate="label comment tooltip" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Min Order Amount</label>
                 <comment><![CDATA[Minimum order amount allowed.]]></comment>
-                <tooltip>The payment method shows only for orders with an order amount greater than the minimum amount.</tooltip>
+                <tooltip>The payment method shows only for orders with an order amount greater than or equal to the minimum amount.</tooltip>
                 <config_path>payment/buckaroo_magento2_capayablepostpay/min_amount</config_path>
                 <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
             </field>
@@ -114,7 +107,7 @@
             <field id="max_amount" translate="label comment tooltip" type="text" sortOrder="50" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Max Order Amount</label>
                 <comment><![CDATA[Maximum order amount allowed.]]></comment>
-                <tooltip>The payment method shows only for orders with an order amount smaller than the maximum amount.</tooltip>
+                <tooltip>The payment method shows only for orders with an order amount smaller than or equal to the maximum amount.</tooltip>
                 <config_path>payment/buckaroo_magento2_capayablepostpay/max_amount</config_path>
                 <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
             </field>
@@ -181,21 +174,21 @@
             </field>
 
             <field id="spam_prevention" translate="label comment" type="select" sortOrder="150" showInDefault="1" showInWebsite="1" showInStore="1">
-                <label>Spam prevention</label>
+                <label>Spam Prevention</label>
                 <comment><![CDATA[Enabling this feature adds the option to hide this payment method after a certain number of failed attempts.]]></comment>
                 <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                 <config_path>payment/buckaroo_magento2_capayablepostpay/spam_prevention</config_path>
             </field>
 
             <field id="spam_attempts" translate="label comment" type="text" sortOrder="160" showInDefault="1" showInWebsite="1" showInStore="1">
-                <label>Number of attempts</label>
+                <label>Number of Attempts</label>
                 <comment><![CDATA[When this number is exceeded, the payment method will be hidden. Minimum 1, maximum 10.]]></comment>
                 <config_path>payment/buckaroo_magento2_capayablepostpay/spam_attempts</config_path>
                 <validate>validate-not-negative-number</validate>
             </field>
 
             <field id="spam_message" translate="label comment" type="text" sortOrder="160" showInDefault="1" showInWebsite="1" showInStore="1">
-                <label>Consumer notification</label>
+                <label>Consumer Notification</label>
                 <comment><![CDATA[This message is shown when the payment method is hidden. Maximum 280 characters.]]></comment>
                 <config_path>payment/buckaroo_magento2_capayablepostpay/spam_message</config_path>
             </field>

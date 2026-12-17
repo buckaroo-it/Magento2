@@ -1,22 +1,15 @@
 <?php
 
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test;
@@ -109,7 +102,7 @@ abstract class BaseTest extends TestCase
 
     /**
      * @param      $method
-     * @param null $instance
+     * @param object|null $instance
      *
      * @return mixed
      */
@@ -127,7 +120,7 @@ abstract class BaseTest extends TestCase
     /**
      * @param       $method
      * @param array $args
-     * @param null  $instance
+     * @param object|null $instance
      *
      * @return mixed
      */
@@ -144,7 +137,7 @@ abstract class BaseTest extends TestCase
 
     /**
      * @param      $property
-     * @param null $instance
+     * @param object|null $instance
      *
      * @return \ReflectionProperty
      */
@@ -162,7 +155,7 @@ abstract class BaseTest extends TestCase
     /**
      * @param      $property
      * @param      $value
-     * @param null $instance
+     * @param object|null $instance
      *
      * @return \ReflectionProperty
      */
@@ -183,7 +176,7 @@ abstract class BaseTest extends TestCase
      * @param      $class
      * @param bool $return Immediate call getMock.
      *
-     * @return \PHPUnit_Framework_MockObject_MockBuilder|\PHPUnit_Framework_MockObject_MockObject
+     * @return \PHPUnit\Framework\MockObject\MockBuilder|\PHPUnit\Framework\MockObject\MockObject
      */
     protected function getFakeMock($class, $return = false)
     {
@@ -235,43 +228,6 @@ abstract class BaseTest extends TestCase
         }
 
         $method->willReturn($response);
-    }
-
-    /**
-     * Test the assignData method. In its root it is the same for every payment method.
-     *
-     * @param $fixture
-     *
-     * @return $this
-     */
-    public function assignDataTest($fixture)
-    {
-        $data = $this->getFakeMock(\Magento\Framework\DataObject::class)->getMock();
-        $infoInterface = $this->getFakeMock(\Magento\Payment\Model\InfoInterface::class)->getMock();
-
-        foreach ($fixture as $key => $value) {
-            $camelCase = preg_replace_callback(
-                "/(?:^|_)([a-z])/",
-                function ($matches) {
-                    return strtoupper($matches[1]);
-                },
-                $key
-            );
-
-            $data->shouldReceive('get' . $camelCase)->andReturn($value);
-            $infoInterface->shouldReceive('setAdditionalInformation')->with($key, $value);
-        }
-
-        /**
-         * @noinspection PhpUndefinedMethodInspection
-         */
-        $this->object->setData('info_instance', $infoInterface);
-        /**
-         * @noinspection PhpUndefinedMethodInspection
-         */
-        $this->assertEquals($this->object, $this->object->assignData($data));
-
-        return $this;
     }
 
     /**

@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -150,18 +143,19 @@ class CancelReservationOnItemCancelTest extends \Buckaroo\Magento2\Test\BaseTest
 
     /**
      * Order::cancel() dispatches this event for a configurable's child row too. Order 300000019
-     * ran the whole decision four times for two products because of it.
+     * ran the whole decision four times for two products because of it. Nothing is left to
+     * invoice here, so only the dummy check keeps the child row from releasing the reservation.
      */
     public function testADummyCancelledItemIsSkipped(): void
     {
         $dummyChild = $this->makeItem(1, 0.0, 0.0, true);
-        $openItem = $this->makeItem(2, 1.0, 0.0);
+        $shippedItem = $this->makeItem(2, 0.0, 0.0);
 
         $instance = $this->getInstance([
             'cancelRemainingReservation' => $this->makeCancelServiceExpecting($this->never(), true),
         ]);
 
-        $instance->execute($this->makeObserver($dummyChild, [$dummyChild, $openItem], true));
+        $instance->execute($this->makeObserver($dummyChild, [$dummyChild, $shippedItem], true));
     }
 
     public function testAnEventWithoutAnItemIsIgnored(): void

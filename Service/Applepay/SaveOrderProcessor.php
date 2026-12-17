@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Buckaroo\Magento2\Service\Applepay;
 
+use Buckaroo\Magento2\Service\Order\CancelGuard;
 use Buckaroo\Magento2\Api\Data\BuckarooResponseDataInterface;
 use Buckaroo\Magento2\Exception;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
@@ -25,6 +26,7 @@ use Magento\Sales\Model\Order;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ * @SuppressWarnings(PHPMD.CookieAndSessionMisuse)
  */
 class SaveOrderProcessor
 {
@@ -155,7 +157,7 @@ class SaveOrderProcessor
         $this->submitQuote($quote, $payload['extra'], $payload['payment']);
 
         /* 4.Convert the Buckaroo SDK response into JSON for the FE  */
-        return $this->handleResponse();
+        return $this->handleResponse((int)$quote->getStoreId(), (string)$quote->getReservedOrderId());
     }
 
     /**
@@ -213,13 +215,20 @@ class SaveOrderProcessor
     /**
      * Convert the Buckaroo response into an array payload for the frontend.
      *
+     * @param int    $storeId         Store of the submitted quote
+     * @param string $reservedOrderId Order placed for the quote
+     *
      * @return array
      * @throws Exception
      */
-    private function handleResponse(): array
+    private function handleResponse(int $storeId, string $reservedOrderId = ''): array
     {
         $response = $this->buckarooResponseData->getResponse();
         if (!$response) {
+            // Buckaroo's answer was lost but the order was placed pending: the shopper may have paid
+            if ($reservedOrderId !== '' && $this->isWaitingForBuckaroo($reservedOrderId, $storeId)) {
+                return $this->prepareRedirect($reservedOrderId, $storeId);
+            }
             return [];
         }
 
@@ -228,23 +237,41 @@ class SaveOrderProcessor
         }
 
         if ($response->isSuccess() && $response->getOrder()) {
-            return $this->prepareRedirect($response->getOrder());
+            return $this->prepareRedirect($response->getOrder(), $storeId);
         }
 
         return $response->toArray();
     }
 
     /**
+     * Whether the order was placed pending because Buckaroo's answer to the payment was lost
+     *
+     * @param string $incrementId
+     * @param int    $storeId
+     *
+     * @return bool
+     */
+    private function isWaitingForBuckaroo(string $incrementId, int $storeId): bool
+    {
+        $order = $this->orderByIncrementId->get($incrementId, $storeId);
+
+        return $order !== null
+            && $order->getPayment()
+            && (bool)$order->getPayment()->getAdditionalInformation(CancelGuard::OUTCOME_UNKNOWN);
+    }
+
+    /**
      * Build the success redirect action for the placed order.
      *
      * @param string $incrementId
+     * @param int    $storeId     Increment ids are only unique per store
      *
      * @return array
      * @throws Exception
      */
-    private function prepareRedirect(string $incrementId): array
+    private function prepareRedirect(string $incrementId, int $storeId): array
     {
-        $order = $this->orderByIncrementId->get($incrementId);
+        $order = $this->orderByIncrementId->get($incrementId, $storeId);
         if ($order === null) {
             throw new Exception(__('Order %1 could not be found after placement', $incrementId));
         }

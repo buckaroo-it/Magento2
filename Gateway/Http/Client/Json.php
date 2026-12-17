@@ -1,30 +1,26 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Gateway\Http\Client;
 
 use Buckaroo\Magento2\Helper\Data;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
+use Buckaroo\Magento2\Logging\LogSanitizer;
+use Buckaroo\Magento2\Model\ConfigProvider\Account;
 use Magento\Framework\HTTP\Client\Curl;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
-class Json
+class Json implements ResetAfterRequestInterface
 {
     /**
      * @var Curl
@@ -74,7 +70,7 @@ class Json
             '[HTTP_JSON] | [Gateway] | [%s:%s] - Create post request to payment engine | request: %s',
             __METHOD__,
             __LINE__,
-            var_export($data, true)
+            LogSanitizer::export($data)
         ));
 
         $options = $this->getOptions($urls['uri'], $urls['uri2'], $data, 'POST');
@@ -122,7 +118,7 @@ class Json
             '[HTTP_JSON] | [Gateway] | [%s:%s] - Create a status request by transaction_id | request: %s',
             __METHOD__,
             __LINE__,
-            var_export($options, true)
+            LogSanitizer::export(['url' => $urls['uri'], 'transactionId' => $transactionId])
         ));
 
         return $this->getResponse($urls['uri']);
@@ -167,12 +163,15 @@ class Json
             CURLOPT_USERAGENT => 'Magento2',
             CURLOPT_URL => $uri,
             CURLOPT_CUSTOMREQUEST => $httpMethod,
-            CURLOPT_POSTFIELDS => $json
+            CURLOPT_POSTFIELDS => $json,
+            // Magento's Curl client waits up to 300 s by default
+            CURLOPT_CONNECTTIMEOUT => Account::HTTP_CONNECT_TIMEOUT_DEFAULT,
+            CURLOPT_TIMEOUT => Account::HTTP_TIMEOUT_DEFAULT,
         ];
     }
 
     /**
-     * Get random string
+     * Get a random nonce from a cryptographically secure source
      *
      * @param int $length
      *
@@ -180,12 +179,12 @@ class Json
      */
     private function stringRandom($length = 16)
     {
-        $chars = str_split('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789');
-        $str = "";
+        $chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+        $max = strlen($chars) - 1;
+        $str = '';
 
         for ($i = 0; $i < $length; $i++) {
-            $key = array_rand($chars);
-            $str .= $chars[$key];
+            $str .= $chars[random_int(0, $max)];
         }
 
         return $str;
@@ -244,7 +243,7 @@ class Json
                 '[HTTP_JSON] | [Gateway] | [%s:%s] - Get Response after JSON request | [ERROR]: %s',
                 __METHOD__,
                 __LINE__,
-                $e->getMessage()
+                LogSanitizer::singleLine($e->getMessage())
             ));
             return false;
         }
@@ -253,7 +252,7 @@ class Json
             '[HTTP_JSON] | [Gateway] | [%s:%s] - Get Response after JSON request | response: %s',
             __METHOD__,
             __LINE__,
-            var_export(['response' => $response, 'clientStatus' => $this->client->getStatus()], true)
+            LogSanitizer::export(['response' => $response, 'clientStatus' => $this->client->getStatus()])
         ));
 
         return $response;
@@ -286,5 +285,16 @@ class Json
             'uri' => 'https://' . $url,
             'uri2' => strtolower(rawurlencode($url))
         ];
+    }
+
+    /**
+     * Forget the previous request's data (GraphQL Application Server)
+     *
+     * @return void
+     */
+    public function _resetState(): void
+    {
+        $this->secretKey = '';
+        $this->websiteKey = '';
     }
 }

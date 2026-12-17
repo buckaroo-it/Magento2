@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -236,12 +229,15 @@ class Giftcards extends AbstractConfigProvider
      *
      * @throws NoSuchEntityException
      *
+     * @param null|int|string $store        Store whose allowed cards apply; defaults to the current store
+     * @param string|null     $allowedCodes Comma-separated allowed cards to use instead of the store's
+     *
      * @return array
      */
-    public function getAllIssuers(): array
+    public function getAllIssuers($store = null, ?string $allowedCodes = null): array
     {
         // Get only allowed giftcards
-        $allowedCards = $this->getAllowedGiftcards();
+        $allowedCards = $allowedCodes ?? $this->getAllowedGiftcards($store);
         if (empty($allowedCards)) {
             return [];
         }
@@ -304,11 +300,13 @@ class Giftcards extends AbstractConfigProvider
      *
      * @throws NoSuchEntityException
      *
+     * @param null|int|string $store Store whose allowed cards apply; defaults to the current store
+     *
      * @return array
      */
-    public function formatIssuers(): array
+    public function formatIssuers($store = null): array
     {
-        return $this->getAllIssuers();
+        return $this->getAllIssuers($store);
     }
 
     /**
@@ -350,7 +348,7 @@ class Giftcards extends AbstractConfigProvider
      */
     public function hasAdvancedExportGiftcards($store = null): bool
     {
-        return (bool)$this->getMethodConfigValue(self::XPATH_ACCOUNT_ADVANCED_EXPORT_GIFTCARDS, $store);
+        return (bool)$this->getConfigFromXpath(self::XPATH_ACCOUNT_ADVANCED_EXPORT_GIFTCARDS, $store);
     }
 
     /**

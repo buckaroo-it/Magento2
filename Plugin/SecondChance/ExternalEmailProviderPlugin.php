@@ -1,38 +1,36 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Plugin\SecondChance;
 
+use Buckaroo\Magento2\Helper\StoreId;
 use Buckaroo\Magento2\Model\SecondChanceRepository;
 use Buckaroo\Magento2\Model\ConfigProvider\ExternalEmailProvider as ExternalEmailConfig;
 use Buckaroo\Magento2\Model\ConfigProvider\SecondChance as SecondChanceConfig;
 use Buckaroo\Magento2\Service\EmailProvider\EmailSender;
 use Buckaroo\Magento2\Logging\Log;
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Mail\Template\TransportBuilder;
 use Magento\Sales\Model\Order;
 use Magento\Framework\Mail\Template\FactoryInterface as TemplateFactory;
 use Magento\Sales\Model\Order\Address\Renderer as AddressRenderer;
 use Magento\Payment\Helper\Data as PaymentHelper;
+use Magento\Payment\Model\InfoInterface;
 
 /**
  * Plugin to intercept second-chance email sending and route through external email provider
+ *
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
 class ExternalEmailProviderPlugin
 {
@@ -126,7 +124,7 @@ class ExternalEmailProviderPlugin
         $secondChance,
         $step
     ) {
-        $storeId = $order->getStoreId();
+        $storeId = StoreId::normalize($order->getStoreId());
 
         // Check if external email provider is enabled for this store
         if (!$this->externalEmailConfig->isEnabled($storeId)) {
@@ -157,9 +155,12 @@ class ExternalEmailProviderPlugin
                 return $proceed($order, $secondChance, $step);
             }
 
-            $this->logger->addError("{$providerName} failed and fallback is disabled: " .
-                               ($result['error'] ?? 'Unknown error'));
-            return $proceed($order, $secondChance, $step);
+            // Fallback disabled: do not send through Magento mail; fail like the exception path does
+            throw new LocalizedException(__(
+                '%1 failed and fallback is disabled: %2',
+                $providerName,
+                $result['error'] ?? 'Unknown error'
+            ));
         } catch (\Exception $e) {
             // Log error
             $this->logger->addError('External email provider error: ' . $e->getMessage());
@@ -187,7 +188,7 @@ class ExternalEmailProviderPlugin
     protected function prepareEmailData($order, $secondChance, $step): array
     {
         try {
-            $storeId = $order->getStoreId();
+            $storeId = StoreId::normalize($order->getStoreId());
             $store = $order->getStore();
 
             // Get sender info
@@ -294,7 +295,11 @@ class ExternalEmailProviderPlugin
     {
         try {
             $payment = $order->getPayment();
-            return $this->paymentHelper->getInfoBlockHtml($payment, $order->getStoreId());
+            if (!$payment instanceof InfoInterface) {
+                return '';
+            }
+
+            return $this->paymentHelper->getInfoBlockHtml($payment, StoreId::normalize($order->getStoreId()));
         } catch (\Exception $e) {
             $this->logger->addError('Error getting payment HTML: ' . $e->getMessage());
             return '';

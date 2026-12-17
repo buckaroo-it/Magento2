@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -194,7 +187,7 @@ class PayPerEmailProcessor extends DefaultProcessor
 
         // Check Push Duplicates
         if ($this->receivePushCheckDuplicates()) {
-            throw new BuckarooException(__('Skipped handling this push, duplicate'));
+            return $this->acknowledgeDuplicatePush();
         }
 
         // Check if the order can be updated
@@ -341,7 +334,7 @@ class PayPerEmailProcessor extends DefaultProcessor
         $failedStatuses = $this->buckarooStatusCode->getFailedStatuses();
         if (!empty($this->pushRequest->getTransactionMethod())
             && in_array($this->pushTransactionType->getStatusKey(), $failedStatuses)
-            && $this->configPayPerEmail->getEnabledCronCancelPPE()
+            && $this->configPayPerEmail->getEnabledCronCancelPPE($this->getOrderStoreId())
         ) {
             return true;
         }
@@ -501,20 +494,6 @@ class PayPerEmailProcessor extends DefaultProcessor
     }
 
     /**
-     * Store id of the order this push belongs to, so config is read in the order's scope.
-     *
-     * A push is delivered outside any store context, so the current scope is the request's default
-     * store rather than the order's. The order is resolved by initializeFields() before any push
-     * handling runs, so it is always available here.
-     *
-     * @return int
-     */
-    private function getOrderStoreId(): int
-    {
-        return (int)$this->order->getStoreId();
-    }
-
-    /**
      * Check if the Pay Per Email payment is in B2B mode.
      *
      * @return bool
@@ -573,7 +552,7 @@ class PayPerEmailProcessor extends DefaultProcessor
 
         if ($this->isPayPerEmailB2BModePushInitial()) {
             $this->pushTransactionType->setStatusKey('BUCKAROO_MAGENTO2_STATUSCODE_SUCCESS');
-            $newStatus = $this->configAccount->getOrderStatusSuccess();
+            $newStatus = $this->configAccount->getOrderStatusSuccess(null, $this->getOrderStoreId());
             $this->logger->addDebug(sprintf(
                 '[PUSH - PayPerEmail] | [Webapi] | [%s:%s] - Get New Status | newStatus: %s',
                 __METHOD__,
@@ -606,15 +585,16 @@ class PayPerEmailProcessor extends DefaultProcessor
         $this->dontSaveOrderUponSuccessPush = false;
 
         if ($this->canPushInvoice()) {
-            $description = 'Payment status : <strong>' . $message . "</strong><br/>";
+            $description = __('Payment Push Status: %1', '<strong>' . __($message) . '</strong>') . '<br/>';
             $amount = $this->order->getBaseTotalDue();
             $amountCurrency = $this->order->getBaseCurrencyCode();
-            $description .= 'Total amount of ' .
-                $this->formatCommentAmount($amount, $amountCurrency) . ' has been paid';
+            $description .= __('Total amount of %1 has been paid', $this->formatCommentAmount($amount, $amountCurrency));
         } else {
-            $description = 'Authorization status : <strong>' . $message . "</strong><br/>";
-            $description .= 'Total amount of ' . $this->formatCommentAmount($amount, $amountCurrency)
-                . ' has been authorized. Please create an invoice to capture the authorized amount.';
+            $description = __('Authorization status: %1', '<strong>' . __($message) . '</strong>') . '<br/>';
+            $description .= __(
+                'Total amount of %1 has been authorized. Please create an invoice to capture the authorized amount.',
+                $this->formatCommentAmount($amount, $amountCurrency)
+            );
         }
 
         if ($this->isPayPerEmailB2BModePushInitial) {

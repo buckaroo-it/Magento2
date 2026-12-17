@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Model\ConfigProvider;
@@ -60,7 +53,15 @@ class Account extends AbstractConfigProvider
     public const XPATH_ACCOUNT_ORDER_STATUS_FAILED             = 'buckaroo_magento2/account/order_status_failed';
     public const XPATH_ACCOUNT_CREATE_ORDER_BEFORE_TRANSACTION =
         'buckaroo_magento2/account/create_order_before_transaction';
+    public const XPATH_ACCOUNT_HTTP_CONNECT_TIMEOUT = 'buckaroo_magento2/account/http_connect_timeout';
+    public const XPATH_ACCOUNT_HTTP_TIMEOUT         = 'buckaroo_magento2/account/http_timeout';
+
+    /** Bounds for the configurable Buckaroo HTTP timeouts, in seconds */
+    public const HTTP_CONNECT_TIMEOUT_DEFAULT = 10;
+    public const HTTP_TIMEOUT_DEFAULT         = 30;
+    public const HTTP_TIMEOUT_MAX             = 120;
     public const XPATH_ACCOUNT_IP_HEADER                       = 'buckaroo_magento2/account/ip_header';
+    public const XPATH_ACCOUNT_OAUTH_TOKEN_IP_LIMIT            = 'buckaroo_magento2/account/oauth_token_ip_limit';
     public const XPATH_ACCOUNT_CART_KEEP_ALIVE                 = 'buckaroo_magento2/account/cart_keep_alive';
     public const XPATH_ACCOUNT_CUSTOMER_ADDITIONAL_INFO        = 'buckaroo_magento2/account/customer_additional_info';
 
@@ -116,12 +117,12 @@ class Account extends AbstractConfigProvider
             'payment_fee_label'                 => $this->getPaymentFeeLabel($store),
             'order_status_new'                  => $this->getOrderStatusNew($store),
             'order_status_pending'              => $this->getOrderStatusPending($store),
-            'order_status_success'              => $this->getOrderStatusSuccess($store),
-            'order_status_failed'               => $this->getOrderStatusFailed($store),
+            'order_status_success'              => $this->getOrderStatusSuccess(null, $store),
+            'order_status_failed'               => $this->getOrderStatusFailed(null, $store),
             'create_order_before_transaction'   => $this->getCreateOrderBeforeTransaction($store),
             'ip_header'                         => $this->getIpHeader($store),
             'cart_keep_alive'                   => $this->getCartKeepAlive($store),
-            'buckaroo_fee_tax_class'            => $this->getBuckarooFeeTaxClass(),
+            'buckaroo_fee_tax_class'            => $this->getBuckarooFeeTaxClass($store),
             'customer_additional_info'          => $this->getCustomerAdditionalInfo($store),
             'idin'                              => $this->getIdin($store),
             'idin_mode'                         => $this->getIdinMode($store),
@@ -132,15 +133,16 @@ class Account extends AbstractConfigProvider
     /**
      * Returns the method specific order status when available, or returns the global order status when not.
      *
-     * @param string|null $paymentMethod
+     * @param string|null                                            $paymentMethod
+     * @param \Magento\Store\Api\Data\StoreInterface|int|string|null $store
      *
      * @throws BuckarooException
      *
      * @return string
      */
-    public function getOrderStatusSuccess($paymentMethod = null)
+    public function getOrderStatusSuccess($paymentMethod = null, $store = null)
     {
-        $orderStatusSuccess = $this->getAccountOrderStatusSuccess();
+        $orderStatusSuccess = $this->getAccountOrderStatusSuccess($store);
 
         /**
          * If a Payment Method is set, get the payment method status
@@ -151,11 +153,11 @@ class Account extends AbstractConfigProvider
              */
             $methodConfigProvider = $this->getMethodConfigProvider($paymentMethod);
 
-            $activeStatus = $methodConfigProvider->getActiveStatus();
-            $methodOrderStatus = $methodConfigProvider->getOrderStatusSuccess();
+            $activeStatus = $methodConfigProvider->getActiveStatus($store);
+            $methodOrderStatus = $methodConfigProvider->getOrderStatusSuccess($store);
 
             if ($activeStatus && $methodOrderStatus !== null) {
-                $orderStatusSuccess = $methodConfigProvider->getOrderStatusSuccess();
+                $orderStatusSuccess = $methodOrderStatus;
             }
         }
         return $orderStatusSuccess;
@@ -164,15 +166,16 @@ class Account extends AbstractConfigProvider
     /**
      * Returns the method specific order status when available, or returns the global order status when not.
      *
-     * @param string|null $paymentMethod
+     * @param string|null                                            $paymentMethod
+     * @param \Magento\Store\Api\Data\StoreInterface|int|string|null $store
      *
      * @throws BuckarooException
      *
      * @return string
      */
-    public function getOrderStatusFailed($paymentMethod = null)
+    public function getOrderStatusFailed($paymentMethod = null, $store = null)
     {
-        $orderStatusFailed = $this->getAccountOrderStatusFailed();
+        $orderStatusFailed = $this->getAccountOrderStatusFailed($store);
 
         /**
          * If a Payment Method is set, get the payment method status
@@ -183,11 +186,11 @@ class Account extends AbstractConfigProvider
              */
             $methodConfigProvider = $this->getMethodConfigProvider($paymentMethod);
 
-            $activeStatus = $methodConfigProvider->getActiveStatus();
-            $methodOrderStatus = $methodConfigProvider->getOrderStatusFailed();
+            $activeStatus = $methodConfigProvider->getActiveStatus($store);
+            $methodOrderStatus = $methodConfigProvider->getOrderStatusFailed($store);
 
             if ($activeStatus && $methodOrderStatus !== null) {
-                $orderStatusFailed = $methodConfigProvider->getOrderStatusFailed();
+                $orderStatusFailed = $methodOrderStatus;
             }
         }
         return $orderStatusFailed;
@@ -258,7 +261,7 @@ class Account extends AbstractConfigProvider
     /**
      * Get Secret Key from Buckaroo Payment Engine
      *
-     * @param null|int|string $store
+     * @param \Magento\Store\Api\Data\StoreInterface|int|string|null $store
      *
      * @return mixed
      */
@@ -274,7 +277,7 @@ class Account extends AbstractConfigProvider
     /**
      * Get Merchant Store Key from Buckaroo Payment Engine
      *
-     * @param null|int|string $store
+     * @param \Magento\Store\Api\Data\StoreInterface|int|string|null $store
      *
      * @return mixed
      */
@@ -308,7 +311,7 @@ class Account extends AbstractConfigProvider
     /**
      * Get transaction label
      *
-     * @param null|int|string $store
+     * @param \Magento\Store\Api\Data\StoreInterface|int|string|null $store
      *
      * @return mixed
      */
@@ -324,7 +327,7 @@ class Account extends AbstractConfigProvider
     /**
      * Create Invoice on Payment or on Shipment
      *
-     * @param null|int|string $store
+     * @param \Magento\Store\Api\Data\StoreInterface|int|string|null $store
      *
      * @return mixed
      */
@@ -626,9 +629,53 @@ class Account extends AbstractConfigProvider
     }
 
     /**
-     * Client IP detection headers (X-Forwarded-For,CF-Connecting-IP)
+     * Seconds to wait for the connection to Buckaroo (DNS, TCP and TLS), within 1..HTTP_TIMEOUT_MAX
      *
      * @param null|int|string $store
+     *
+     * @return int
+     */
+    public function getHttpConnectTimeout($store = null): int
+    {
+        return $this->readTimeout(self::XPATH_ACCOUNT_HTTP_CONNECT_TIMEOUT, self::HTTP_CONNECT_TIMEOUT_DEFAULT, $store);
+    }
+
+    /**
+     * Seconds to wait for a whole request to Buckaroo, within 1..HTTP_TIMEOUT_MAX
+     *
+     * @param null|int|string $store
+     *
+     * @return int
+     */
+    public function getHttpTimeout($store = null): int
+    {
+        return $this->readTimeout(self::XPATH_ACCOUNT_HTTP_TIMEOUT, self::HTTP_TIMEOUT_DEFAULT, $store);
+    }
+
+    /**
+     * Read a timeout setting; empty or out-of-range values fall back to the default
+     *
+     * @param string          $path
+     * @param int             $default
+     * @param null|int|string $store
+     *
+     * @return int
+     */
+    private function readTimeout(string $path, int $default, $store): int
+    {
+        $value = $this->scopeConfig->getValue($path, ScopeInterface::SCOPE_STORE, $store);
+
+        if (!is_numeric($value) || (int)$value < 1 || (int)$value > self::HTTP_TIMEOUT_MAX) {
+            return $default;
+        }
+
+        return (int)$value;
+    }
+
+    /**
+     * Client IP detection headers (X-Forwarded-For,CF-Connecting-IP)
+     *
+     * @param \Magento\Store\Api\Data\StoreInterface|int|string|null $store
      *
      * @return mixed
      */
@@ -639,6 +686,24 @@ class Account extends AbstractConfigProvider
             ScopeInterface::SCOPE_STORE,
             $store
         );
+    }
+
+    /**
+     * Maximum Hosted Fields / Click to Pay OAuth tokens per client IP in each 10-minute window.
+     *
+     * 0 disables the per-IP limit. The per-session limit always applies.
+     *
+     * @param \Magento\Store\Api\Data\StoreInterface|int|string|null $store
+     *
+     * @return int
+     */
+    public function getOauthTokenIpLimit($store = null): int
+    {
+        return max(0, (int) $this->scopeConfig->getValue(
+            self::XPATH_ACCOUNT_OAUTH_TOKEN_IP_LIMIT,
+            ScopeInterface::SCOPE_STORE,
+            $store
+        ));
     }
 
     /**

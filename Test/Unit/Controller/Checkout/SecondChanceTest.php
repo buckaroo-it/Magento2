@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Test\Unit\Controller\Checkout;
@@ -26,9 +19,14 @@ use Buckaroo\Magento2\Logging\Log;
 use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Action\Context;
-use Magento\Framework\App\RequestInterface;
+use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\Message\ManagerInterface;
 use Magento\Framework\Controller\Result\Redirect;
+use Magento\Framework\Exception\StateException;
+use Magento\Framework\View\Page\Config as PageConfig;
+use Magento\Framework\View\Page\Title;
+use Magento\Framework\View\Result\Page;
+use Magento\Framework\View\Result\PageFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -49,8 +47,18 @@ class SecondChanceTest extends \Buckaroo\Magento2\Test\BaseTest
     /** @var Context|\PHPUnit\Framework\MockObject\MockObject */
     private $context;
 
-    /** @var RequestInterface|\PHPUnit\Framework\MockObject\MockObject */
+    /** @var HttpRequest|\PHPUnit\Framework\MockObject\MockObject */
     private $request;
+
+    /**
+     * Whether the request is the submitted confirmation form; most tests cover that POST
+     *
+     * @var bool
+     */
+    private $isPost = true;
+
+    /** @var PageFactory|\PHPUnit\Framework\MockObject\MockObject */
+    private $pageFactory;
 
     /** @var ManagerInterface|\PHPUnit\Framework\MockObject\MockObject */
     private $messageManager;
@@ -70,13 +78,21 @@ class SecondChanceTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->checkoutSession = $this->getFakeMock(CheckoutSession::class)->getMock();
         $this->customerSession = $this->getFakeMock(CustomerSession::class)->getMock();
         $this->context = $this->getFakeMock(Context::class)->getMock();
-        $this->request = $this->getFakeMock(RequestInterface::class)->getMock();
+        $this->request = $this->getFakeMock(HttpRequest::class)->getMock();
+        $this->request->method('isPost')->willReturnCallback(function () {
+            return $this->isPost;
+        });
+        $this->pageFactory = $this->getFakeMock(PageFactory::class)->getMock();
         $this->messageManager = $this->getFakeMock(ManagerInterface::class)->getMock();
 
         $this->context->expects($this->any())->method('getRequest')->willReturn($this->request);
         $this->context->expects($this->any())->method('getMessageManager')->willReturn($this->messageManager);
     }
 
+    /**
+     * @param array $mockMethods
+     * @return SecondChance&\PHPUnit\Framework\MockObject\MockObject
+     */
     private function buildInstance(array $mockMethods = []): SecondChance
     {
         return $this->getMockBuilder(SecondChance::class)
@@ -86,6 +102,7 @@ class SecondChanceTest extends \Buckaroo\Magento2\Test\BaseTest
                 $this->secondChanceRepository,
                 $this->checkoutSession,
                 $this->customerSession,
+                $this->pageFactory,
             ])
             ->onlyMethods($mockMethods ?: ['handleRedirect'])
             ->getMock();
@@ -440,5 +457,179 @@ class SecondChanceTest extends \Buckaroo\Magento2\Test\BaseTest
             ->willReturn($redirectMock);
 
         $this->assertInstanceOf(Redirect::class, $instance->execute());
+    }
+
+    public function testOpeningTheLinkShowsTheConfirmationPageWithoutRedeemingIt()
+    {
+        $this->isPost = false;
+        $token = self::VALID_TOKEN;
+
+        $this->request->method('getParam')->with('token')->willReturn($token);
+        $this->secondChanceRepository->expects($this->once())->method('assertTokenRedeemable')->with($token);
+        $this->secondChanceRepository->expects($this->never())->method('getSecondChanceByToken');
+        $this->checkoutSession->expects($this->never())->method('replaceQuote');
+
+        $title = $this->getFakeMock(Title::class)->getMock();
+        $title->expects($this->once())->method('set');
+        $pageConfig = $this->getFakeMock(PageConfig::class)->getMock();
+        $pageConfig->method('getTitle')->willReturn($title);
+
+        $page = $this->getFakeMock(Page::class)->getMock();
+        $page->method('getConfig')->willReturn($pageConfig);
+        $this->pageFactory->expects($this->once())->method('create')->willReturn($page);
+
+        $instance = $this->buildInstance();
+        $instance->expects($this->never())->method('handleRedirect');
+
+        $this->assertSame($page, $instance->execute());
+    }
+
+    public function testOpeningAUsedLinkShowsWhyItCannotBeUsed()
+    {
+        $this->isPost = false;
+        $token = self::VALID_TOKEN;
+
+        $this->request->method('getParam')->with('token')->willReturn($token);
+        $this->secondChanceRepository->method('assertTokenRedeemable')->with($token)
+            ->willThrowException(new StateException(__('This link has already been used.')));
+
+        $this->messageManager->expects($this->once())
+            ->method('addNoticeMessage')
+            ->with(__('This link has already been used.'));
+        $this->pageFactory->expects($this->never())->method('create');
+
+        $redirectMock = $this->getFakeMock(Redirect::class)->getMock();
+        $instance = $this->buildInstance();
+        $instance->expects($this->once())
+            ->method('handleRedirect')
+            ->with('checkout/cart', [])
+            ->willReturn($redirectMock);
+
+        $this->assertSame($redirectMock, $instance->execute());
+    }
+
+    public function testOpeningAMalformedLinkDoesNotLookItUp()
+    {
+        $this->isPost = false;
+
+        $this->request->method('getParam')->with('token')->willReturn(str_repeat('#', 32));
+        $this->secondChanceRepository->expects($this->never())->method('assertTokenRedeemable');
+        $this->pageFactory->expects($this->never())->method('create');
+
+        $this->messageManager->expects($this->once())
+            ->method('addErrorMessage')
+            ->with(__('Invalid or expired link. Please try again.'));
+
+        $redirectMock = $this->getFakeMock(Redirect::class)->getMock();
+        $instance = $this->buildInstance();
+        $instance->expects($this->once())
+            ->method('handleRedirect')
+            ->with('checkout/cart', [])
+            ->willReturn($redirectMock);
+
+        $this->assertSame($redirectMock, $instance->execute());
+    }
+
+    public function testHandleRedirectAddsUtmQueryAndFragmentAfterTheUrl()
+    {
+        $previousSeparator = ini_set('arg_separator.output', '&amp;');
+        try {
+            $result = $this->runRealHandleRedirect(
+                'checkout',
+                ['_query' => ['utm_source' => 'magento', 'utm_medium' => 'email'], '_fragment' => 'payment', '_secure' => true],
+                ['_secure' => true, '_nosid' => true],
+                'https://shop.example/checkout/',
+                'https://shop.example/checkout/?utm_source=magento&utm_medium=email#payment'
+            );
+        } finally {
+            ini_set('arg_separator.output', (string)$previousSeparator);
+        }
+
+        $this->assertInstanceOf(Redirect::class, $result);
+    }
+
+    public function testHandleRedirectAppendsToAnExistingQueryWithAnAmpersand()
+    {
+        $this->runRealHandleRedirect(
+            'checkout',
+            ['_query' => ['utm_source' => 'magento'], '_fragment' => 'payment'],
+            ['_nosid' => true],
+            'https://shop.example/checkout/?___store=nl',
+            'https://shop.example/checkout/?___store=nl&utm_source=magento#payment'
+        );
+    }
+
+    public function testHandleRedirectWithoutQueryOrFragmentUsesThePlainUrl()
+    {
+        $this->runRealHandleRedirect(
+            'checkout/cart',
+            [],
+            ['_nosid' => true],
+            'https://shop.example/checkout/cart/',
+            'https://shop.example/checkout/cart/'
+        );
+    }
+
+    public function testHandleRedirectWithAnEmptyQueryAddsNoQuestionMark()
+    {
+        $this->runRealHandleRedirect(
+            'checkout',
+            ['_query' => [], '_fragment' => 'payment'],
+            ['_nosid' => true],
+            'https://shop.example/checkout/',
+            'https://shop.example/checkout/#payment'
+        );
+    }
+
+    /**
+     * Run the real handleRedirect() and pin the URL builder call and the final redirect URL.
+     *
+     * @param string $path
+     * @param array  $arguments
+     * @param array  $expectedUrlArguments
+     * @param string $builtUrl
+     * @param string $expectedRedirectUrl
+     *
+     * @return Redirect
+     */
+    private function runRealHandleRedirect(
+        string $path,
+        array $arguments,
+        array $expectedUrlArguments,
+        string $builtUrl,
+        string $expectedRedirectUrl
+    ): Redirect {
+        $urlBuilder = $this->createMock(\Magento\Framework\UrlInterface::class);
+        $urlBuilder->expects($this->once())->method('getUrl')
+            ->with($path, $expectedUrlArguments)
+            ->willReturn($builtUrl);
+
+        $redirect = $this->getFakeMock(Redirect::class)->onlyMethods(['setUrl'])->getMock();
+        $redirect->expects($this->once())->method('setUrl')->with($expectedRedirectUrl)->willReturnSelf();
+
+        $resultFactory = $this->getFakeMock(\Magento\Framework\Controller\ResultFactory::class)
+            ->onlyMethods(['create'])
+            ->getMock();
+        $resultFactory->expects($this->once())->method('create')
+            ->with(\Magento\Framework\Controller\ResultFactory::TYPE_REDIRECT)
+            ->willReturn($redirect);
+
+        $this->context->method('getUrl')->willReturn($urlBuilder);
+        $this->context->method('getResultFactory')->willReturn($resultFactory);
+
+        $instance = new SecondChance(
+            $this->context,
+            $this->logger,
+            $this->secondChanceRepository,
+            $this->checkoutSession,
+            $this->customerSession,
+            $this->pageFactory
+        );
+
+        $result = (new \ReflectionMethod(SecondChance::class, 'handleRedirect'))
+            ->invoke($instance, $path, $arguments);
+        $this->assertSame($redirect, $result);
+
+        return $result;
     }
 }

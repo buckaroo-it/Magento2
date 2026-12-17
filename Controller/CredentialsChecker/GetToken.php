@@ -1,30 +1,28 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Controller\CredentialsChecker;
 
 use Buckaroo\Magento2\Model\ConfigProvider\Method\Creditcards;
+use Buckaroo\Magento2\Model\ConfigProvider\Method\Mrcash;
+use Buckaroo\Magento2\Service\CheckoutTokenRequestGuard;
 use Buckaroo\Magento2\Service\Creditcard\HostedFieldsTokenClient;
-use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
+use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\App\CsrfAwareActionInterface;
+use Magento\Framework\App\Request\InvalidRequestException;
+use Magento\Framework\App\RequestInterface;
 use Magento\Framework\Controller\Result\JsonFactory;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Store\Api\Data\StoreInterface;
@@ -32,8 +30,22 @@ use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Store\Model\StoreManagerInterface;
 
-class GetToken extends Action
+/**
+ * Storefront proxy that mints a Hosted Fields OAuth token for the checkout.
+ *
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ */
+class GetToken extends Action implements HttpPostActionInterface, CsrfAwareActionInterface
 {
+    private const RATE_LIMIT_SCOPE = 'hostedfields';
+
+    private const RATE_LIMIT_SCOPE_BANCONTACT = 'hostedfields_bancontact';
+
+    /**
+     * Request parameter naming the payment method the token is for; the credit cards when it is not Bancontact
+     */
+    public const PAYMENT_METHOD_PARAM = 'payment_method';
+
     /**
      * @var JsonFactory
      */
@@ -65,9 +77,14 @@ class GetToken extends Action
     protected $tokenClient;
 
     /**
-     * @var CheckoutSession
+     * @var CheckoutTokenRequestGuard
      */
-    protected $checkoutSession;
+    protected $requestGuard;
+
+    /**
+     * @var Mrcash
+     */
+    private $configProviderMrcash;
 
     /**
      * @param Context $context
@@ -77,7 +94,8 @@ class GetToken extends Action
      * @param EncryptorInterface $encryptor
      * @param StoreManagerInterface $storeManager
      * @param HostedFieldsTokenClient $tokenClient
-     * @param CheckoutSession $checkoutSession
+     * @param CheckoutTokenRequestGuard $requestGuard
+     * @param Mrcash $configProviderMrcash
      * @throws NoSuchEntityException
      */
     public function __construct(
@@ -88,7 +106,8 @@ class GetToken extends Action
         EncryptorInterface $encryptor,
         StoreManagerInterface $storeManager,
         HostedFieldsTokenClient $tokenClient,
-        CheckoutSession $checkoutSession
+        CheckoutTokenRequestGuard $requestGuard,
+        Mrcash $configProviderMrcash
     ) {
         $this->resultJsonFactory = $resultJsonFactory;
         $this->logger = $logger;
@@ -96,8 +115,50 @@ class GetToken extends Action
         $this->encryptor = $encryptor;
         $this->store = $storeManager->getStore();
         $this->tokenClient = $tokenClient;
-        $this->checkoutSession = $checkoutSession;
+        $this->requestGuard = $requestGuard;
+        $this->configProviderMrcash = $configProviderMrcash;
         parent::__construct($context);
+    }
+
+    /**
+     * Require a valid form key, including for AJAX requests.
+     *
+     * Magento's default CSRF check skips the form key for any request that sends
+     * `X-Requested-With: XMLHttpRequest`, and any client can send that header.
+     *
+     * @param RequestInterface $request
+     *
+     * @return bool|null
+     */
+    public function validateForCsrf(RequestInterface $request): ?bool
+    {
+        return $this->requestGuard->hasValidFormKey($request);
+    }
+
+    /**
+     * Reply to a failed CSRF check with a JSON 403 instead of a redirect.
+     *
+     * @param RequestInterface $request
+     *
+     * @return InvalidRequestException|null
+     * @SuppressWarnings(PHPMD.UnusedFormalParameter) Signature is fixed by CsrfAwareActionInterface
+     */
+    public function createCsrfValidationException(RequestInterface $request): ?InvalidRequestException
+    {
+        return new InvalidRequestException($this->unauthorizedResponse());
+    }
+
+    /**
+     * Build the JSON 403 response for a rejected request.
+     *
+     * @return \Magento\Framework\Controller\Result\Json
+     */
+    private function unauthorizedResponse()
+    {
+        return $this->resultJsonFactory->create()->setHttpResponseCode(403)->setData([
+            'error' => true,
+            'message' => 'Unauthorized request'
+        ]);
     }
 
     /**
@@ -109,7 +170,7 @@ class GetToken extends Action
     {
         try {
             return $this->encryptor->decrypt(
-                $this->configProviderCreditcard->getHostedFieldsClientId($this->store)
+                $this->getConfigProvider()->getHostedFieldsClientId($this->store)
             );
         } catch (\Exception $e) {
             $this->logger->addError('Error decrypting Hosted Fields fields: ' . $e->getMessage());
@@ -126,7 +187,7 @@ class GetToken extends Action
     {
         try {
             return $this->encryptor->decrypt(
-                $this->configProviderCreditcard->getHostedFieldsClientSecret($this->store)
+                $this->getConfigProvider()->getHostedFieldsClientSecret($this->store)
             );
         } catch (\Exception $e) {
             $this->logger->addError('Error decrypting Hosted Fields fields: ' . $e->getMessage());
@@ -142,11 +203,31 @@ class GetToken extends Action
     protected function getAllowedIssuers()
     {
         try {
-            return $this->configProviderCreditcard->getSupportedServices();
+            return $this->getConfigProvider()->getSupportedServices();
         } catch (\Exception $e) {
             $this->logger->addError('Error getting Allowed Issuers: ' . $e->getMessage());
             return null;
         }
+    }
+
+    /**
+     * Get the config of the payment method the token is for
+     *
+     * @return Creditcards|Mrcash
+     */
+    private function getConfigProvider()
+    {
+        return $this->isBancontactRequest() ? $this->configProviderMrcash : $this->configProviderCreditcard;
+    }
+
+    /**
+     * Whether the token is requested for the Bancontact Hosted Fields
+     *
+     * @return bool
+     */
+    private function isBancontactRequest(): bool
+    {
+        return $this->getRequest()->getParam(self::PAYMENT_METHOD_PARAM) === Mrcash::CODE;
     }
 
     /**
@@ -156,13 +237,22 @@ class GetToken extends Action
      */
     public function execute()
     {
+        // This endpoint mints tokens on the merchant's Hosted Fields credentials, so it only
+        // serves a POST with a valid session-bound form key from a session that holds an active
+        // checkout quote, and it is rate limited per session and per IP.
+        if (!$this->requestGuard->isAuthorized($this->getRequest())) {
+            $this->logger->addDebug('[Hosted Fields] Token proxy: rejected untrusted request');
+            return $this->unauthorizedResponse();
+        }
+
         $result = $this->resultJsonFactory->create();
 
-        $requestOrigin = $this->getRequest()->getHeader('X-Requested-From');
-        if ($requestOrigin !== 'MagentoFrontend' || !$this->checkoutSession->getQuoteId()) {
-            return $result->setHttpResponseCode(403)->setData([
+        $rateLimitScope = $this->isBancontactRequest() ? self::RATE_LIMIT_SCOPE_BANCONTACT : self::RATE_LIMIT_SCOPE;
+        if (!$this->requestGuard->consumeRateLimit($rateLimitScope)) {
+            $this->logger->addDebug('[Hosted Fields] Token proxy: rate limit exceeded');
+            return $result->setHttpResponseCode(429)->setData([
                 'error' => true,
-                'message' => 'Unauthorized request'
+                'message' => 'Too many requests'
             ]);
         }
 

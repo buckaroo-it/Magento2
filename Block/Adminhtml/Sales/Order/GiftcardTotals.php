@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Block\Adminhtml\Sales\Order;
@@ -25,6 +18,7 @@ use Buckaroo\Magento2\Model\ResourceModel\Giftcard\Collection as GiftcardCollect
 use Magento\Framework\DataObject;
 use Magento\Framework\View\Element\Template;
 use Magento\Framework\View\Element\Template\Context;
+use Buckaroo\Magento2\Model\PartialPayment\PartialPaymentMethods;
 
 class GiftcardTotals extends Template
 {
@@ -37,6 +31,11 @@ class GiftcardTotals extends Template
      * @var GiftcardCollection
      */
     protected $giftcardCollection;
+
+    /**
+     * @var PartialPaymentMethods|null
+     */
+    private $partialPaymentMethods;
 
     /**
      * @param Context $context
@@ -156,17 +155,9 @@ class GiftcardTotals extends Template
             return null;
         }
 
-        // Try to find the giftcard in the collection
-        $foundGiftcard = $this->giftcardCollection->getItemByColumnValue('servicecode', $servicecode);
-
-        if ($foundGiftcard) {
-            // It's a real giftcard
-            $label = $foundGiftcard['label'];
-        } elseif ($servicecode === 'buckaroovoucher') {
-            // It's a buckaroo voucher
-            $label = __('Voucher');
-        } else {
-            // It's NOT a giftcard (e.g., ideal, paypal, etc.)
+        $label = $this->getPartialPaymentMethods()->getLabel($servicecode);
+        if ($label === null) {
+            // It's NOT a giftcard or voucher (e.g., ideal, paypal, etc.)
             // Don't display it as a giftcard total
             return null;
         }
@@ -175,7 +166,40 @@ class GiftcardTotals extends Template
             'code'  => 'buckaroo_giftcard_' . $servicecode,
             'label' => __('Paid with %1', $label),
             'value' => (float)$amount,
-            'base_value' => (float)$amount,
+            'base_value' => $this->toBaseCurrencyAmount($order, (float)$amount),
         ];
+    }
+
+    /**
+     * Express an amount in the order currency (the Buckaroo transaction currency) in the base currency
+     *
+     * @param \Magento\Sales\Model\Order $order
+     * @param float                      $amount
+     *
+     * @return float
+     */
+    private function toBaseCurrencyAmount($order, float $amount): float
+    {
+        if ($order->getBaseCurrencyCode() === $order->getOrderCurrencyCode()) {
+            return $amount;
+        }
+
+        $rate = (float)$order->getBaseToOrderRate();
+
+        return $rate > 0 ? round($amount / $rate, 2) : $amount;
+    }
+
+    /**
+     * Giftcards and the voucher, built from the giftcard collection this class already has
+     *
+     * @return PartialPaymentMethods
+     */
+    private function getPartialPaymentMethods(): PartialPaymentMethods
+    {
+        if ($this->partialPaymentMethods === null) {
+            $this->partialPaymentMethods = new PartialPaymentMethods($this->giftcardCollection);
+        }
+
+        return $this->partialPaymentMethods;
     }
 }

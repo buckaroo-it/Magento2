@@ -130,8 +130,28 @@
 .bk-zakelijk-tooltip a:hover {
     color: #93c5fd;
 }
-.bk-mrcash {
+/* Bancontact Hosted Fields: the SDK sizes each field to its container, boxed like the credit card fields */
+.bk-mrcash-hosted-fields {
     margin-top: 10px;
+}
+.bk-mrcash-hosted-fields .bk-hosted-field-row {
+    margin-bottom: 1rem;
+}
+.bk-mrcash-hosted-fields .bk-hosted-field {
+    box-sizing: border-box;
+    width: 100%;
+    height: 3rem;
+    padding: .5rem .75rem;
+    border-radius: .25rem;
+    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, .1), 0 1px 2px -1px rgba(0, 0, 0, .1);
+}
+.bk-mrcash-hosted-fields .bk-hosted-fields-clear {
+    float: right;
+    margin-left: .5rem;
+    color: #6b7280;
+}
+.bk-mrcash-hosted-fields .bk-hosted-fields-clear:hover {
+    color: #1f2937;
 }
 .checkout-payment-method .payment-method-title.bk-payment {
     padding: 15px 0;

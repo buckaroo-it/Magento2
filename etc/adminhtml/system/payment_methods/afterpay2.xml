@@ -1,22 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
  -->
 <include xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_include.xsd">
@@ -175,7 +168,7 @@
                 <comment><![CDATA[Leave empty to use default 'success' status.]]></comment>
                 <tooltip>To make a new status available it needs to be assigned to the correct state. See Magento documentation about state and status.</tooltip>
                 <source_model>Buckaroo\Magento2\Model\Config\Source\StatusesSuccess</source_model>
-                <config_path>payment/buckaroo_magento2_ideal/order_status_success</config_path>
+                <config_path>payment/buckaroo_magento2_afterpay2/order_status_success</config_path>
                 <depends>
                     <field id="active_status">1</field>
                 </depends>
@@ -186,7 +179,7 @@
                 <comment><![CDATA[Leave empty to use default 'failed' status.]]></comment>
                 <tooltip>To make a new status available it needs to be assigned to the correct state. See Magento documentation about state and status.</tooltip>
                 <source_model>Buckaroo\Magento2\Model\Config\Source\StatusesFailed</source_model>
-                <config_path>payment/buckaroo_magento2_ideal/order_status_failed</config_path>
+                <config_path>payment/buckaroo_magento2_afterpay2/order_status_failed</config_path>
                 <depends>
                     <field id="active_status">1</field>
                 </depends>
@@ -205,7 +198,7 @@
                 <field id="min_amount" translate="label comment tooltip" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Min Order Amount</label>
                     <comment><![CDATA[Minimum order amount allowed.]]></comment>
-                    <tooltip>The payment method shows only for orders with an order amount greater than the minimum amount.</tooltip>
+                    <tooltip>The payment method shows only for orders with an order amount greater than or equal to the minimum amount.</tooltip>
                     <config_path>payment/buckaroo_magento2_afterpay2/min_amount</config_path>
                     <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
                 </field>
@@ -213,7 +206,7 @@
                 <field id="max_amount" translate="label comment tooltip" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Max Order Amount</label>
                     <comment><![CDATA[Maximum order amount allowed.]]></comment>
-                    <tooltip>The payment method shows only for orders with an order amount smaller than the maximum amount.</tooltip>
+                    <tooltip>The payment method shows only for orders with an order amount smaller than or equal to the maximum amount.</tooltip>
                     <config_path>payment/buckaroo_magento2_afterpay2/max_amount</config_path>
                     <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
                 </field>
@@ -247,7 +240,7 @@
                     <config_path>payment/buckaroo_magento2_afterpay2/allowspecific</config_path>
                 </field>
 
-                <field id="specificcountry" translate="label" type="multiselect" sortOrder="70" showInDefault="1" showInWebsite="1" showInStore="0">
+                <field id="specificcountry" translate="label" type="multiselect" sortOrder="70" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Payment from Specific Country</label>
                     <comment><![CDATA[Only available when set to 'specific countries'.]]></comment>
                     <source_model>Magento\Directory\Model\Config\Source\Country</source_model>
@@ -262,7 +255,7 @@
             <group id="buckaroo_magento2_spam" translate="label" type="text" sortOrder="150" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Spam Prevention</label>
                 <field id="spam_prevention" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
-                    <label>Spam prevention</label>
+                    <label>Spam Prevention</label>
                     <comment><![CDATA[Enabling this feature adds the option to hide this payment method after a certain number of failed attempts.]]></comment>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>payment/buckaroo_magento2_afterpay2/spam_prevention</config_path>

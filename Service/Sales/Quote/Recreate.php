@@ -1,24 +1,18 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 namespace Buckaroo\Magento2\Service\Sales\Quote;
 
+use Buckaroo\Magento2\Helper\StoreId;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Checkout\Model\Cart;
@@ -203,9 +197,9 @@ class Recreate
                 }
                 $quote->merge($oldQuote);
 
-                // Set the correct store environment after merge
-                $store = $this->storeManager->getStore($oldQuote->getStoreId());
-                $quote->setStore($store);
+                // Set the correct store environment after merge. Quote::setStore() only forwards
+                // $store->getId() to setStoreId(), so assign the id directly and skip the lookup.
+                $quote->setStoreId(StoreId::normalize($oldQuote->getStoreId()));
                 $quote->setIsActive(true);
                 $quote->collectTotals();
                 $this->cartRepository->save($quote);
@@ -276,14 +270,13 @@ class Recreate
             $quote = $this->quoteFactory->create();
 
             // Set store context to ensure correct locale/translations
-            $store = $this->storeManager->getStore($order->getStoreId());
+            $store = $this->storeManager->getStore(StoreId::normalize($order->getStoreId()));
             $this->storeManager->setCurrentStore($store);
-            $quote->setStore($store);
-            $quote->setStoreId($order->getStoreId());
+            $quote->setStoreId(StoreId::normalize($order->getStoreId()));
 
             $this->logger->addDebug('Second Chance: Store context set', [
                 'order_id' => $order->getIncrementId(),
-                'store_id' => $order->getStoreId(),
+                'store_id' => StoreId::normalize($order->getStoreId()),
                 'store_code' => $store->getCode(),
                 'locale' => $store->getConfig('general/locale/code')
             ]);
@@ -438,7 +431,9 @@ class Recreate
                     ]);
 
                     if ($this->secondChanceConfig !== null) {
-                        $message = $this->secondChanceConfig->getGiftCardInvalidMessage($order->getStoreId());
+                        $message = $this->secondChanceConfig->getGiftCardInvalidMessage(
+                            StoreId::normalize($order->getStoreId())
+                        );
                         if (!empty($message)) {
                             $this->messageManager->addWarningMessage(__($message));
                         }
@@ -553,9 +548,6 @@ class Recreate
         } else {
             $this->logger->addWarning('Second Chance: No payment method on original quote to copy');
         }
-
-        // Set payment flag if needed
-        $this->setPaymentFromFlag($quote, $oldQuote);
     }
 
     /**
@@ -596,33 +588,6 @@ class Recreate
         } catch (\Exception $e) {
             $this->logger->addError('Second Chance: Error checking payment method availability');
             return false;
-        }
-    }
-
-    /**
-     * Set payment from flag
-     *
-     * @param Quote $quote
-     * @param Quote $oldQuote
-     */
-    protected function setPaymentFromFlag($quote, $oldQuote)
-    {
-        try {
-            if ($oldQuote->getPayment() && $oldQuote->getPayment()->getMethod()) {
-                $oldMethod = $oldQuote->getPayment()->getMethod();
-                $currentMethod = $quote->getPayment()->getMethod();
-
-                // Only set if not already set
-                if (!$currentMethod || $currentMethod !== $oldMethod) {
-                    $quote->getPayment()->setMethod($oldMethod);
-                    $this->logger->addDebug('Second Chance: Payment method set from flag', [
-                        'old_method' => $oldMethod,
-                        'current_method' => $currentMethod
-                    ]);
-                }
-            }
-        } catch (\Exception $e) {
-            $this->logger->addError('Second Chance: Error setting payment from flag');
         }
     }
 }

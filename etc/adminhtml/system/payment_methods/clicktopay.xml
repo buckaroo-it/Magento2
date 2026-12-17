@@ -1,21 +1,14 @@
 <?xml version="1.0"?>
 <!--
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  -->
 <include xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_include.xsd">
     <!-- Click to Pay Payment method group -->
@@ -79,7 +72,7 @@
         </field>
 
         <group id="buckaroo_magento2_default" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
-            <label>Method specific configuration</label>
+            <label>Method Specific Configuration</label>
 
             <field id="client_id" translate="label comment tooltip" type="obscure" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Client ID</label>
@@ -143,14 +136,14 @@
             <field id="min_order_amount" translate="label comment" type="text" sortOrder="90" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Minimum Order Amount</label>
                 <comment><![CDATA[Leave empty for no minimum.]]></comment>
-                <config_path>payment/buckaroo_magento2_clicktopay/min_order_amount</config_path>
+                <config_path>payment/buckaroo_magento2_clicktopay/min_amount</config_path>
                 <validate>validate-number</validate>
             </field>
 
             <field id="max_order_amount" translate="label comment" type="text" sortOrder="100" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Maximum Order Amount</label>
                 <comment><![CDATA[Leave empty for no maximum.]]></comment>
-                <config_path>payment/buckaroo_magento2_clicktopay/max_order_amount</config_path>
+                <config_path>payment/buckaroo_magento2_clicktopay/max_amount</config_path>
                 <validate>validate-number</validate>
             </field>
 

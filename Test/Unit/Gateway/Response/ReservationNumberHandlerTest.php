@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -55,10 +48,10 @@ class ReservationNumberHandlerTest extends AbstractResponseHandlerTest
     }
 
     /**
-     *
-     * @param string     $paymentMethod
-     * @param bool       $hasReservationNumber
-     * @param array|null $serviceParameters
+     * @param string      $paymentMethod
+     * @param bool        $hasReservationNumber
+     * @param array       $serviceParameters
+     * @param string|null $expectedSavedNumber null when nothing may be saved
      *
      * @throws \Exception
      */
@@ -66,39 +59,36 @@ class ReservationNumberHandlerTest extends AbstractResponseHandlerTest
     public function testHandle(
         string $paymentMethod,
         bool $hasReservationNumber,
-        ?array $serviceParameters
+        array $serviceParameters,
+        ?string $expectedSavedNumber
     ): void {
         $this->orderPaymentMock
             ->method('getMethod')
             ->willReturn($paymentMethod);
 
-        if ($paymentMethod == 'buckaroo_magento2_klarnakp') {
-            $orderMock = $this->getMockBuilder(\Buckaroo\Magento2\Test\Unit\Stubs\OrderStub::class)
-                ->disableOriginalConstructor()
-                ->onlyMethods(['getBuckarooReservationNumber', 'setBuckarooReservationNumber'])->getMock();
+        $orderMock = $this->getMockBuilder(\Buckaroo\Magento2\Test\Unit\Stubs\OrderStub::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getBuckarooReservationNumber', 'setBuckarooReservationNumber'])->getMock();
+        $orderMock
+            ->method('getBuckarooReservationNumber')
+            ->willReturn($hasReservationNumber ? '123456' : null);
 
-            $orderMock
-                ->method('getBuckarooReservationNumber')
-                ->willReturn($hasReservationNumber ? '123456' : null);
+        $this->orderPaymentMock
+            ->method('getOrder')
+            ->willReturn($orderMock);
 
-            // The handler no longer writes the order itself: the store owns every copy of the
-            // number, so the expectation is on the store rather than on the order repository.
-            if (!$hasReservationNumber && $serviceParameters !== null) {
-                $this->transactionResponse
-                    ->method('getServiceParameters')
-                    ->willReturn($serviceParameters);
+        $this->transactionResponse
+            ->method('getServiceParameters')
+            ->willReturn($serviceParameters);
 
-                $this->reservationNumberStoreMock
-                    ->expects($this->once())
-                    ->method('save')
-                    ->with($orderMock, $serviceParameters['klarnakp_reservationnumber']);
-            } else {
-                $this->reservationNumberStoreMock->expects($this->never())->method('save');
-            }
-
-            $this->orderPaymentMock
-                ->method('getOrder')
-                ->willReturn($orderMock);
+        // The store owns every copy of the number, so the expectation is on the store.
+        if ($expectedSavedNumber !== null) {
+            $this->reservationNumberStoreMock
+                ->expects($this->once())
+                ->method('save')
+                ->with($this->identicalTo($orderMock), $expectedSavedNumber);
+        } else {
+            $this->reservationNumberStoreMock->expects($this->never())->method('save');
         }
 
         $this->reservationNumberHandler->handle(
@@ -110,21 +100,24 @@ class ReservationNumberHandlerTest extends AbstractResponseHandlerTest
     public static function reservationNumberDataProvider(): array
     {
         return [
-            [
+            'klarna kp without stored number saves the response number' => [
                 'paymentMethod' => 'buckaroo_magento2_klarnakp',
                 'hasReservationNumber' => false,
-                'serviceParameters' => ['klarnakp_reservationnumber' => '123456']
+                'serviceParameters' => ['klarnakp_reservationnumber' => 987654],
+                'expectedSavedNumber' => '987654',
             ],
-            [
+            'klarna kp with stored number saves nothing' => [
                 'paymentMethod' => 'buckaroo_magento2_klarnakp',
                 'hasReservationNumber' => true,
-                'serviceParameters' => null
+                'serviceParameters' => ['klarnakp_reservationnumber' => '555555'],
+                'expectedSavedNumber' => null,
             ],
-            [
+            'other method saves nothing even with a reservation number in the response' => [
                 'paymentMethod' => 'buckaroo_magento2_other',
                 'hasReservationNumber' => false,
-                'serviceParameters' => null
-            ]
+                'serviceParameters' => ['klarnakp_reservationnumber' => '123456'],
+                'expectedSavedNumber' => null,
+            ],
         ];
     }
 }

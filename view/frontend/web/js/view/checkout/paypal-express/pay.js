@@ -1,20 +1,13 @@
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 define([
   "jquery",
@@ -24,8 +17,10 @@ define([
   "Magento_Customer/js/customer-data",
   'mage/translate',
   'Buckaroo_Magento2/js/view/express-payment/product-price-mixin',
+  'buckaroo/rest-url-builder',
+  'Buckaroo_Magento2/js/view/checkout/product-selection',
   'BuckarooSdk'
-], function ($, ko, require, urlBuilder, customerData, $t, productPriceMixin) {
+], function ($, ko, require, urlBuilder, customerData, $t, productPriceMixin, restUrlBuilder, productSelection) {
   "use strict";
 
   function getBuckarooSdkInstance() {
@@ -120,7 +115,7 @@ define([
     onShippingChangeHandler(data, actions) {
       if (
         this.page === 'product' &&
-        $("#product_addtocart_form").valid() === false
+        !productSelection.validate()
       ) {
         return actions.reject();
       }
@@ -242,7 +237,7 @@ define([
         const cart_id = this.cart_id;
 
         return new Promise((resolve, reject) => {
-            $.post(urlBuilder.build("rest/V1/buckaroo/paypal-express/order/create"), {
+            $.post(restUrlBuilder.createUrl('/buckaroo/paypal-express/order/create'), {
                 paypal_order_id: orderId,
                 cart_id: cart_id
             }).then(
@@ -261,7 +256,7 @@ define([
      * @returns Promise
      */
     setShipping(data) {
-      return $.post(urlBuilder.build("rest/V1/buckaroo/paypal-express/quote/create"), {
+      return $.post(restUrlBuilder.createUrl('/buckaroo/paypal-express/quote/create'), {
         shipping_address: data.shipping_address,
         order_data: this.getOrderData(),
         page: this.page,
@@ -273,9 +268,8 @@ define([
      * @returns
      */
     getOrderData() {
-      let form = $("#product_addtocart_form");
       if (this.page === 'product') {
-        return form.serialize();
+        return productSelection.serialize();
       }
     },
     /**
@@ -315,88 +309,19 @@ define([
     },
 
     /**
-     * Validate product options for Magento (used as SDK validation callback)
+     * Validate the product form before PayPal opens (used as SDK validation callback): the same check as
+     * Magento's Add to Cart button, with its messages at the fields
      * @returns {Object|boolean} Validation result object or boolean
      */
     validateProductOptions() {
-      // Only validate on product pages
-      if (this.page !== 'product') {
+      if (this.page !== 'product' || productSelection.validate()) {
         return true;
       }
 
-      var productForm = document.querySelector("#product_addtocart_form");
-      if (!productForm) {
-        return true;
-      }
-
-      var isValid = true;
-      var errorMessage = "Please select all required product options.";
-      var missingOptions = [];
-
-      // Check configurable swatch options using Magento structure
-      var swatchElements = productForm.querySelectorAll("div.swatch-attribute");
-
-      swatchElements.forEach(function(element, index) {
-        var attributeId = element.getAttribute("data-attribute-id");
-        var attributeCode = element.getAttribute("data-attribute-code");
-        var optionSelected = element.getAttribute("data-option-selected");
-
-        // Check the corresponding hidden input
-        var hiddenInput = productForm.querySelector("input[name=\"super_attribute[" + attributeId + "]\"]");
-        var inputValue = hiddenInput ? hiddenInput.value : "";
-
-        // Check for selected swatch (class="swatch-option ... selected")
-        var selectedSwatch = element.querySelector(".swatch-option.selected");
-
-        var label = element.querySelector(".swatch-attribute-label");
-        var labelText = label ? label.textContent.trim() : (attributeCode || "Option");
-
-        // An option is considered SELECTED if ANY of these are true:
-        var hasSelection = (optionSelected && optionSelected !== "") ||
-                         (inputValue && inputValue !== "") ||
-                         !!selectedSwatch;
-
-        if (!hasSelection) {
-          isValid = false;
-          missingOptions.push(labelText);
-        }
-      });
-
-      // Check dropdown configurable options
-      var dropdownElements = productForm.querySelectorAll("select[name*=\"super_attribute\"]");
-
-      dropdownElements.forEach(function(select, index) {
-        var selectValue = select.value;
-        var fieldElement = select.closest(".field");
-        var label = fieldElement ? fieldElement.querySelector("label .required, label span") : null;
-        var labelText = label ? label.textContent.trim() : ("Dropdown Option " + (index + 1));
-
-        if (!selectValue || selectValue === "") {
-          isValid = false;
-          missingOptions.push(labelText);
-        }
-      });
-
-      if (missingOptions.length > 0) {
-        errorMessage = "Please select: " + missingOptions.join(", ");
-      }
-
-      if (!isValid) {
-        // Show error message using Magento's messaging system
-        customerData.set('messages', {
-          messages: [{
-            type: 'error',
-            text: errorMessage
-          }]
-        });
-
-        return {
-          isValid: false,
-          message: errorMessage
-        };
-      }
-
-      return true;
+      return {
+        isValid: false,
+        message: $t("Please select all required product options.")
+      };
     }
   });
 });

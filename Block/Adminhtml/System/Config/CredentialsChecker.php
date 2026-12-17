@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 
 namespace Buckaroo\Magento2\Block\Adminhtml\System\Config;
@@ -72,7 +65,35 @@ class CredentialsChecker extends Field
      */
     public function getAjaxUrl(): string
     {
-        return $this->getUrl('buckaroo/credentialschecker/index');
+        return $this->getUrl('buckaroo/credentialschecker/index', $this->getScopeParams());
+    }
+
+    /**
+     * The configuration scope currently selected in the store switcher.
+     *
+     * The button validates whatever credentials that scope resolves to, so the scope has to travel
+     * with the request. Without it the controller falls back to the default scope and a merchant
+     * with per-store-view credentials gets a verdict about the wrong Buckaroo account.
+     *
+     * @return array
+     */
+    private function getScopeParams(): array
+    {
+        $params = [];
+
+        $storeId = $this->getRequest()->getParam('store');
+        if ($storeId !== null && $storeId !== '') {
+            $params['store'] = $storeId;
+
+            return $params;
+        }
+
+        $websiteId = $this->getRequest()->getParam('website');
+        if ($websiteId !== null && $websiteId !== '') {
+            $params['website'] = $websiteId;
+        }
+
+        return $params;
     }
 
     /**

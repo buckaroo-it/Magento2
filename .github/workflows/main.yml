@@ -13,6 +13,10 @@ concurrency:
 
 jobs:
   build:
+    # Secrets (repo.magento.com credentials) are not passed to pull_request runs from forks,
+    # so the job would always fail with HTTP 401. Skip it for forks; maintainers can re-run
+    # the checks from a branch in this repository.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
 
     steps:
@@ -20,11 +24,14 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          tools: composer:v2, phpunit, phpcs
-          coverage: none
+          tools: composer:v2, phpunit, phpcs, infection:0.35.12
+          coverage: pcov
 
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          # Full history so mutation testing can diff the PR against develop
+          fetch-depth: 0
 
       - name: Validate composer.json
         run: composer validate
@@ -71,6 +78,9 @@ jobs:
           composer config --no-plugins allow-plugins.* true
           composer config audit.abandoned ignore
           composer config --json --merge audit.ignore '["PKSA-y2cr-5h3j-g3ys"]'
+          # Magento's own dependencies can carry security advisories (e.g. web-token/jwt-framework ^3.4),
+          # which makes Composer refuse to install the CI test shop. This shop is thrown away after the job.
+          composer config audit.block-insecure false
           composer install
 
       - name: Copy module into Magento
@@ -101,3 +111,13 @@ jobs:
           bin/magento module:enable --all
           bin/magento setup:di:compile
           cd app/code/Buckaroo/Magento2 && ../../../../vendor/phpunit/phpunit/phpunit
+
+      - name: Mutation testing on the changed lines (PR only)
+        if: ${{ github.event_name == 'pull_request' }}
+        working-directory: m248/app/code/Buckaroo/Magento2
+        run: |
+          git config --global --add safe.directory "$PWD"
+          infection --threads=max --only-covering-test-cases --no-progress \
+            --git-diff-lines --git-diff-base="origin/${{ github.base_ref }}" \
+            --ignore-msi-with-no-mutations --min-covered-msi=75 \
+            --logger-github

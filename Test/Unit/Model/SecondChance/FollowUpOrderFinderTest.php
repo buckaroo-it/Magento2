@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -77,6 +70,8 @@ class FollowUpOrderFinderTest extends TestCase
         $this->assertSame(
             [
                 ['customer_email', 'klant@buckaroo.nl'],
+                // a paid order in another store must not close this store's reminder
+                ['store_id', ['eq' => 2]],
                 ['entity_id', ['neq' => 15826140]],
                 ['created_at', ['gteq' => self::ABANDONED_AT]],
                 ['state', ['in' => [Order::STATE_PROCESSING, Order::STATE_COMPLETE]]],
@@ -111,6 +106,8 @@ class FollowUpOrderFinderTest extends TestCase
         $this->assertSame(
             [
                 ['customer_email', 'klant@buckaroo.nl'],
+                // a paid order in another store must not close this store's reminder
+                ['store_id', ['eq' => 2]],
                 ['entity_id', ['neq' => 15826140]],
                 ['created_at', ['gteq' => self::ABANDONED_AT]],
                 ['state', ['in' => [Order::STATE_NEW, Order::STATE_PENDING_PAYMENT]]],
@@ -146,6 +143,7 @@ class FollowUpOrderFinderTest extends TestCase
         $order = $this->createMock(Order::class);
         $order->method('getEntityId')->willReturn(15826140);
         $order->method('getCreatedAt')->willReturn(self::ABANDONED_AT);
+        $order->method('getStoreId')->willReturn(2);
 
         return $order;
     }

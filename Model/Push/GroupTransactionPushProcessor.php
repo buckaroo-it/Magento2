@@ -1,21 +1,14 @@
 <?php
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please email
- * to support@buckaroo.nl, so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
 declare(strict_types=1);
 
@@ -28,6 +21,7 @@ use Buckaroo\Magento2\Model\BuckarooStatusCode;
 use Buckaroo\Magento2\Service\Order\OrderCommentHistoryService;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
 use Buckaroo\Magento2\Model\Idin\VerificationGuard;
+use Magento\Framework\DataObject;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Model\AbstractExtensibleModel;
 use Magento\Quote\Api\CartRepositoryInterface;
@@ -143,6 +137,13 @@ class GroupTransactionPushProcessor implements PushProcessorInterface
     }
 
     /**
+     * Whether the current push was handed to the default processor
+     *
+     * @var bool
+     */
+    private $delegatedToDefaultProcessor = false;
+
+    /**
      * @inheritdoc
      *
      * @throws LocalizedException
@@ -150,6 +151,7 @@ class GroupTransactionPushProcessor implements PushProcessorInterface
      */
     public function processPush(PushRequestInterface $pushRequest): bool
     {
+        $this->delegatedToDefaultProcessor = false;
         $this->pushRequest = $pushRequest;
         $this->order = $this->orderRequestService->getOrderByRequest($pushRequest);
 
@@ -184,7 +186,20 @@ class GroupTransactionPushProcessor implements PushProcessorInterface
             return true;
         }
 
+        $this->delegatedToDefaultProcessor = true;
         return $this->defaultProcessor->processPush($pushRequest);
+    }
+
+    /**
+     * The received status entry stored while this push was applied, if it was handed to the default processor
+     *
+     * Model\Push puts it back when applying fails, so Buckaroo's retry is not taken for a duplicate.
+     *
+     * @return array|null
+     */
+    public function getRecordedTransactionStatus(): ?array
+    {
+        return $this->delegatedToDefaultProcessor ? $this->defaultProcessor->getRecordedTransactionStatus() : null;
     }
 
     /**
@@ -356,13 +371,13 @@ class GroupTransactionPushProcessor implements PushProcessorInterface
      */
     private function savePartGroupTransaction()
     {
-        $items = $this->groupTransaction->getGroupTransactionByTrxId($this->pushRequest->getTransactions());
-        if (is_array($items) && count($items) > 0) {
-            foreach ($items as $item) {
-                $item2['status'] = $this->pushRequest->getStatusCode();
-                $item2['entity_id'] = $item['entity_id'];
-                $this->groupTransaction->updateGroupTransaction($item2);
-            }
+        // getGroupTransactionByTrxId() returns a single model (the collection's first item), not an array
+        $groupTransaction = $this->groupTransaction->getGroupTransactionByTrxId($this->pushRequest->getTransactions());
+        if ($groupTransaction instanceof DataObject && $groupTransaction->getEntityId()) {
+            $this->groupTransaction->updateGroupTransaction([
+                'entity_id' => $groupTransaction->getEntityId(),
+                'status'    => $this->pushRequest->getStatusCode(),
+            ]);
         }
     }
 

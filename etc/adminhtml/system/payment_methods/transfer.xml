@@ -1,22 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 /**
- * NOTICE OF LICENSE
+ * Buckaroo Magento 2 payment module (https://www.buckaroo.eu/)
  *
- * This source file is subject to the MIT License
- * It is available through the world-wide-web at this URL:
- * https://tldrlegal.com/license/mit-license
- * If you are unable to obtain it through the world-wide-web, please send an email
- * to support@buckaroo.nl so we can send you a copy immediately.
+ * Copyright (c) Buckaroo B.V.
+ * See LICENSE for license details.
  *
- * DISCLAIMER
- *
- * Do not edit or add to this file if you wish to upgrade this module to newer
- * versions in the future. If you wish to customize this module for your
- * needs please contact support@buckaroo.nl for more information.
+ * Support: support@buckaroo.nl
  *
  * @copyright Copyright (c) Buckaroo B.V.
- * @license   https://tldrlegal.com/license/mit-license
+ * @license   MIT
  */
  -->
 <include xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_include.xsd">
@@ -96,12 +89,12 @@
                 <frontend_model>Buckaroo\Magento2\Block\Config\Form\Field\TransferLogoPreview</frontend_model>
             </field>
 
-            <field id="order_email" translate="label comment tooltip" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+            <field id="payment_instruction_email" translate="label comment tooltip" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Send Payment Instruction Email</label>
                 <comment><![CDATA[Buckaroo sends an email to the customer with the payment procedures.]]></comment>
                 <tooltip>Set to 'No' the customer is informed once online.</tooltip>
                 <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                <config_path>payment/buckaroo_magento2_transfer/order_email</config_path>
+                <config_path>payment/buckaroo_magento2_transfer/payment_instruction_email</config_path>
             </field>
 
             <field id="display_payment_instructions_success" translate="label comment" type="select" sortOrder="15" showInDefault="1" showInWebsite="1" showInStore="1">
@@ -149,7 +142,7 @@
                 </field>
 
                 <field id="cm3_due_date" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
-                    <label>Credit Management Due date</label>
+                    <label>Credit Management Due Date</label>
                     <comment><![CDATA[The amount of days after the order date, after which the Credit Management scheme will start.]]></comment>
                     <config_path>payment/buckaroo_magento2_transfer/cm3_due_date</config_path>
                     <validate>required-entry</validate>
@@ -159,7 +152,7 @@
                 </field>
 
                 <field id="payment_method_after_expiry" translate="label comment" type="multiselect" sortOrder="50" showInDefault="1" showInWebsite="1" showInStore="1">
-                    <label>Credit Management payment methods</label>
+                    <label>Credit Management Payment Methods</label>
                     <comment><![CDATA[Select which payment methods can be used at Transfer.]]></comment>
                     <source_model>Buckaroo\Magento2\Model\Config\Source\PaymentMethods\AfterExpiry</source_model>
                     <config_path>payment/buckaroo_magento2_transfer/payment_method_after_expiry</config_path>
@@ -228,7 +221,7 @@
                 <field id="min_amount" translate="label comment tooltip" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Min Order Amount</label>
                     <comment><![CDATA[Minimum order amount allowed.]]></comment>
-                    <tooltip>The payment method shows only for orders with an order amount greater than the minimum amount.</tooltip>
+                    <tooltip>The payment method shows only for orders with an order amount greater than or equal to the minimum amount.</tooltip>
                     <config_path>payment/buckaroo_magento2_transfer/min_amount</config_path>
                     <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
                 </field>
@@ -236,7 +229,7 @@
                 <field id="max_amount" translate="label comment tooltip" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Max Order Amount</label>
                     <comment><![CDATA[Maximum order amount allowed.]]></comment>
-                    <tooltip>The payment method shows only for orders with an order amount smaller than the maximum amount.</tooltip>
+                    <tooltip>The payment method shows only for orders with an order amount smaller than or equal to the maximum amount.</tooltip>
                     <config_path>payment/buckaroo_magento2_transfer/max_amount</config_path>
                     <backend_model>Buckaroo\Magento2\Model\Config\Backend\Price</backend_model>
                 </field>
