@@ -195,6 +195,8 @@ class DefaultProcessorOrderStateTest extends \Buckaroo\Magento2\Test\BaseTest
             'started outside Magento' => [['add_initiated_by_magento' => null], [], self::SUCCESS, ''],
             'not flagged as started in Magento' => [['add_initiated_by_magento' => '0'], [], self::SUCCESS, ''],
             'another transaction' => [['brq_transactions' => 'OTHER_KEY'], [], self::SUCCESS, ''],
+            'no transaction key' => [['brq_transactions' => null], [], self::SUCCESS, ''],
+            'empty transaction key' => [['brq_transactions' => ''], [], self::SUCCESS, ''],
         ];
     }
 
