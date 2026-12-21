@@ -64,9 +64,15 @@ use Magento\Sales\Model\Order\Email\Sender\InvoiceSender;
 use Magento\Sales\Model\Order\Email\Sender\OrderSender;
 use Magento\Sales\Model\Order\Payment\Transaction;
 use Magento\Framework\Filesystem\Driver\File;
+use Buckaroo\Magento2\Model\Validator\PushStatusConfirmation;
 
 class Push implements PushInterface
 {
+    /**
+     * @var PushStatusConfirmation
+     */
+    private $pushStatusConfirmation;
+
     public const BUCK_PUSH_CANCEL_AUTHORIZE_TYPE = 'I014';
     public const BUCK_PUSH_ACCEPT_AUTHORIZE_TYPE = 'I013';
     public const BUCK_PUSH_GROUPTRANSACTION_TYPE = 'I150';
@@ -209,6 +215,7 @@ class Push implements PushInterface
      * @param File                             $fileSystemDriver
      * @param LockManagerWrapper               $lockManager
      * @param OrderCancellationService         $orderCancellationService
+     * @param PushStatusConfirmation|null      $pushStatusConfirmation
      */
     public function __construct(
         TransactionRepositoryInterface $transactionRepository,
@@ -234,7 +241,8 @@ class Push implements PushInterface
         \Buckaroo\Magento2\Model\ConfigProvider\Method\Afterpay20 $afterpayConfig,
         File $fileSystemDriver,
         LockManagerWrapper $lockManager,
-        OrderCancellationService $orderCancellationService
+        OrderCancellationService $orderCancellationService,
+        ?PushStatusConfirmation $pushStatusConfirmation = null
     ) {
         $this->transactionRepository       = $transactionRepository;
         $this->searchCriteriaBuilder = $searchCriteriaBuilder;
@@ -261,6 +269,8 @@ class Push implements PushInterface
         $this->fileSystemDriver   = $fileSystemDriver;
         $this->lockManager = $lockManager;
         $this->orderCancellationService = $orderCancellationService;
+        $this->pushStatusConfirmation = $pushStatusConfirmation
+            ?? $objectManager->get(PushStatusConfirmation::class);
     }
 
     /**
@@ -526,6 +536,10 @@ class Push implements PushInterface
 
         if (!$this->isPushNeeded()) {
             return true;
+        }
+
+        if (!$this->pushStatusConfirmation->confirms($this->order, $this->postData)) {
+            throw new Exception(__('Push could not be confirmed'));
         }
 
         //Check if the push can be processed and if the order can be updated IMPORTANT
@@ -1536,6 +1550,7 @@ class Push implements PushInterface
         if ($currentState === Order::STATE_CANCELED
             && $response['status'] === 'BUCKAROO_MAGENTO2_STATUSCODE_SUCCESS'
             && !isset($this->postData['brq_relatedtransaction_partialpayment'])
+            && $this->isOriginalTransaction()
         ) {
             $this->order->load($this->order->getId());
 
@@ -2617,6 +2632,23 @@ class Push implements PushInterface
             );
     }
 
+
+    /**
+     * Whether the push belongs to the order's original transaction
+     *
+     * When the order has a transaction key, a push without one cannot show it belongs to that
+     * payment either, so it is treated as a different transaction.
+     *
+     * @return bool
+     */
+    private function isOriginalTransaction(): bool
+    {
+        $originalKey = (string) $this->order->getPayment()->getAdditionalInformation(
+            AbstractMethod::BUCKAROO_ORIGINAL_TRANSACTION_KEY_KEY
+        );
+
+        return $originalKey === '' || $originalKey === (string) ($this->postData['brq_transactions'] ?? '');
+    }
 
     /**
      * Ship push handling for a failed transaction

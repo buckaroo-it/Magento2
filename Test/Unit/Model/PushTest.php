@@ -1003,4 +1003,42 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
             ],
         ];
     }
+
+    public static function originalTransactionProvider(): array
+    {
+        return [
+            'same key' => ['ABC', ['brq_transactions' => 'ABC'], true],
+            'other key' => ['ABC', ['brq_transactions' => 'DEF'], false],
+            'no key in the push' => ['ABC', [], false],
+            'empty key in the push' => ['ABC', ['brq_transactions' => ''], false],
+            'no stored key' => [null, ['brq_transactions' => 'DEF'], true],
+        ];
+    }
+
+    /**
+     * @dataProvider originalTransactionProvider
+     */
+    public function testIsOriginalTransaction(?string $stored, array $postData, bool $expected): void
+    {
+        $payment = $this->createMock(\Magento\Sales\Model\Order\Payment::class);
+        $payment->method('getAdditionalInformation')
+            ->with(\Buckaroo\Magento2\Model\Method\AbstractMethod::BUCKAROO_ORIGINAL_TRANSACTION_KEY_KEY)
+            ->willReturn($stored);
+        $order = $this->createMock(\Magento\Sales\Model\Order::class);
+        $order->method('getPayment')->willReturn($payment);
+
+        $log = $this->createMock(\Buckaroo\Magento2\Logging\Log::class);
+        $mail = new \ReflectionProperty(\Buckaroo\Magento2\Logging\Log::class, 'mail');
+        if (PHP_VERSION_ID < 80100) {
+            $mail->setAccessible(true);
+        }
+        $mail->setValue($log, $this->createMock(\Buckaroo\Magento2\Logging\Mail::class));
+
+        $instance = $this->getInstance(['logging' => $log]);
+        $instance->order = $order;
+        $instance->postData = $postData;
+
+        $this->assertSame($expected, $this->invoke('isOriginalTransaction', $instance));
+    }
+
 }

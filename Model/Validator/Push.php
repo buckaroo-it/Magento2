@@ -30,6 +30,21 @@ use Magento\Framework\Encryption\Encryptor;
 
 class Push implements ValidatorInterface
 {
+    /**
+     * Expected format of a field name.
+     */
+    private const SIGNED_NAME = '/^(?:brq|add|cust)_[^=]+$/i';
+
+    /**
+     * Field name prefixes.
+     */
+    private const FIELD_PREFIX = '/(?:brq|add|cust)_/i';
+
+    /**
+     * A field name followed by a value.
+     */
+    private const FIELD_PAIR = '/(?:brq|add|cust)_[^=]*=/i';
+
     /** @var Account $configProviderAccount */
     public $configProviderAccount;
 
@@ -138,7 +153,70 @@ class Push implements ValidatorInterface
             return false;
         }
 
+        if (!$this->hasValidSignedFields($originalPostData) || !$this->isForConfiguredWebsite($postData, $store)) {
+            $this->logging->addDebug(__METHOD__ . '|Rejected: reply fields do not have the expected format');
+            return false;
+        }
+
+        if (trim((string) $this->encryptor->decrypt($this->configProviderAccount->getSecretKey($store))) === '') {
+            return false;
+        }
+
         return hash_equals($this->calculateSignature($originalPostData, $store), trim($receivedSignature));
+    }
+
+    /**
+     * Checks that every signed field has the expected format
+     *
+     * @param array $postData Raw request data, original key casing preserved
+     *
+     * @return bool
+     */
+    private function hasValidSignedFields(array $postData): bool
+    {
+        foreach ($postData as $key => $value) {
+            $key = (string) $key;
+            if (strtolower($key) === 'brq_signature'
+                || !in_array(strtolower(explode('_', $key)[0]), ['brq', 'add', 'cust'], true)
+            ) {
+                continue;
+            }
+
+            if (!is_string($value)
+                || !preg_match(self::SIGNED_NAME, $key)
+                || preg_match(self::FIELD_PREFIX, explode('_', $key, 2)[1] ?? '')
+                || preg_match(self::FIELD_PAIR, $this->decodePushValue($key, $value))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The reply must belong to the configured website, when both are known
+     *
+     * @param array      $postData The request data with lower-cased keys
+     * @param null|mixed $store
+     *
+     * @return bool
+     */
+    private function isForConfiguredWebsite(array $postData, $store): bool
+    {
+        $websiteKey = $postData['brq_websitekey'] ?? null;
+        if ($websiteKey === null) {
+            return true;
+        }
+
+        $encryptedKey = (string) $this->configProviderAccount->getMerchantKey($store);
+        if ($encryptedKey === '') {
+            return true;
+        }
+
+        $configuredKey = strtolower(trim((string) $this->encryptor->decrypt($encryptedKey)));
+
+        return $configuredKey === '' || hash_equals($configuredKey, strtolower(trim((string) $websiteKey)));
     }
 
     /**
