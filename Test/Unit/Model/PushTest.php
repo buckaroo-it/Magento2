@@ -12,6 +12,7 @@ use Buckaroo\Magento2\Model\Push\PushProcessorsFactory;
 use Buckaroo\Magento2\Model\Push\PushProcessorInterface;
 use Buckaroo\Magento2\Model\Push\PushTransactionType;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\PushStatusConfirmation;
 use Buckaroo\Magento2\Model\Validator\TransactionMode;
 use Buckaroo\Magento2\Service\Push\KlarnaMorDataRequestPushDetector;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
@@ -55,6 +56,12 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
     /** @var MockObject|StoreEmulator */
     private $storeEmulatorMock;
 
+    /** @var MockObject|PushStatusConfirmation */
+    private $pushStatusConfirmationMock;
+
+    /** @var bool Whether a test set its own confirmation result */
+    private $confirmationConfigured = false;
+
     /** @var mixed The store StoreEmulator::emulate() was asked to emulate */
     private $emulatedStore;
 
@@ -74,6 +81,8 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->pushRequestMock = $this->getFakeMock(PushRequestInterface::class)->getMock();
         $this->requestPushFactoryMock->method('create')->willReturn($this->pushRequestMock);
 
+        $this->pushStatusConfirmationMock = $this->getFakeMock(PushStatusConfirmation::class)->getMock();
+
         // Run the callback straight through, so these tests exercise the processor chain rather
         // than the emulation itself. Without an explicit stub the auto-generated mock would return
         // null and never invoke the callback.
@@ -89,6 +98,10 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
 
     public function getInstance(array $args = []): Push
     {
+        if (!$this->confirmationConfigured) {
+            $this->pushStatusConfirmationMock->method('confirms')->willReturn(true);
+        }
+
         return parent::getInstance([
             'logger' => $this->loggerMock,
             'requestPushFactory' => $this->requestPushFactoryMock,
@@ -99,6 +112,7 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
             'klarnaMorDataRequestPushDetector' => $this->klarnaMorDataRequestPushDetectorMock,
             'storeEmulator' => $this->storeEmulatorMock,
             'transactionMode' => new TransactionMode(),
+            'pushStatusConfirmation' => $this->pushStatusConfirmationMock,
         ] + $args);
     }
 
@@ -214,6 +228,33 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->expectExceptionMessage('Push does not match the order');
 
         $instance->receivePush();
+    }
+
+    public function testReceivePushRefusesAPushBuckarooDoesNotConfirm()
+    {
+        $storeMock = $this->getFakeMock(Store::class)->getMock();
+        $orderMock = $this->getFakeMock(Order::class)->getMock();
+        $orderMock->method('getIncrementId')->willReturn('123456');
+        $orderMock->method('getStore')->willReturn($storeMock);
+
+        $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->orderRequestServiceMock->method('reloadOrder')->willReturn($orderMock);
+        $this->lockManagerMock->method('lockOrder')->willReturn(true);
+        $this->pushRequestMock->method('validate')->with($storeMock)->willReturn(true);
+
+        $this->confirmationConfigured = true;
+        $this->pushStatusConfirmationMock->expects($this->once())
+            ->method('confirms')
+            ->with($orderMock, $this->pushRequestMock)
+            ->willReturn(false);
+
+        $this->pushProcessorsFactoryMock->expects($this->never())->method('get');
+        $this->lockManagerMock->expects($this->once())->method('unlockOrder')->with('123456');
+
+        $this->expectException(BuckarooException::class);
+        $this->expectExceptionMessage('Push could not be confirmed');
+
+        $this->getInstance()->receivePush();
     }
 
     public function testReceivePushLockNotAcquired()
