@@ -184,7 +184,9 @@ class HttppostPushRequest extends AbstractPushRequest implements PushRequestInte
     public function getStatusCode(): ?string
     {
         $value = $this->request['brq_statuscode'] ?? null;
-        return $value !== null ? (string)$value : null;
+
+        // A status code is a number; anything else is not a status Buckaroo sent.
+        return is_string($value) && ctype_digit($value) ? $value : null;
     }
 
     /**
