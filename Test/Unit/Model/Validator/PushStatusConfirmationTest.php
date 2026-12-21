@@ -32,6 +32,8 @@ class PushStatusConfirmationTest extends TestCase
 {
     private const KEY = 'E213D80EA4D342EF9F8D9D11023614A0';
 
+    private const INVITATION_KEY = '77DC05614CDB4247935CF8D839BD6300';
+
     /** @var BuckarooAdapter&MockObject */
     private $adapter;
 
@@ -81,11 +83,100 @@ class PushStatusConfirmationTest extends TestCase
         $this->assertFalse($this->confirms($this->formPush()));
     }
 
+    public function testConfirmsPushThatNamesSeveralTransactionsByThePayment(): void
+    {
+        $this->adapter->expects($this->once())
+            ->method('getTransactionStatus')
+            ->with('giftcards', 1, self::KEY, true)
+            ->willReturn($this->buckarooStatus(190, '300001011', '40.05', 'EUR'));
+
+        $this->assertTrue($this->confirms($this->formPush([
+            'brq_transactions' => self::INVITATION_KEY . ', ' . self::KEY . ',',
+        ])));
+    }
+
+    public function testConfirmsPushThatNamesSeveralTransactionsByAnEarlierOne(): void
+    {
+        $this->adapter->expects($this->exactly(2))
+            ->method('getTransactionStatus')
+            ->willReturnMap([
+                ['giftcards', 1, self::KEY, true, $this->buckarooStatus(890, '300001011', '40.05', 'EUR')],
+                ['giftcards', 1, self::INVITATION_KEY, true, $this->buckarooStatus(190, '300001011', '40.05', 'EUR')],
+            ]);
+
+        $this->assertTrue($this->confirms($this->formPush([
+            'brq_transactions' => self::INVITATION_KEY . ',' . self::KEY,
+        ])));
+    }
+
+    public function testRejectsPushThatNamesSeveralTransactionsWhenNoneMatches(): void
+    {
+        $this->adapter->expects($this->exactly(2))
+            ->method('getTransactionStatus')
+            ->willReturnMap([
+                ['giftcards', 1, self::KEY, true, $this->buckarooStatus(890, '300001011', '40.05', 'EUR')],
+                ['giftcards', 1, self::INVITATION_KEY, true, $this->buckarooStatus(190, '300001011', '0.01', 'EUR')],
+            ]);
+
+        $this->assertRefused(
+            $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]),
+            'reason: ' . self::KEY . ': Buckaroo status 890; '
+            . self::INVITATION_KEY . ': invoice, amount or currency differ from Buckaroo'
+        );
+    }
+
+    public function testConfirmsPushThatNamesSeveralTransactionsWhenOneLookupFails(): void
+    {
+        $this->adapter->expects($this->exactly(2))
+            ->method('getTransactionStatus')
+            ->willReturnCallback(function (...$args) {
+                if ($args[2] === self::KEY) {
+                    throw new \RuntimeException('timeout');
+                }
+
+                return $this->buckarooStatus(190, '300001011', '40.05', 'EUR');
+            });
+
+        $this->assertTrue($this->confirms($this->formPush([
+            'brq_transactions' => self::INVITATION_KEY . ',' . self::KEY,
+        ])));
+    }
+
+    public function testRejectsPushWhenOneLookupFailsAndTheOtherDiffers(): void
+    {
+        $this->adapter->method('getTransactionStatus')
+            ->willReturnCallback(function (...$args) {
+                if ($args[2] === self::INVITATION_KEY) {
+                    throw new \RuntimeException('timeout');
+                }
+
+                return $this->buckarooStatus(890, '300001011', '40.05', 'EUR');
+            });
+
+        $this->assertRefused(
+            $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]),
+            'reason: ' . self::KEY . ': Buckaroo status 890; ' . self::INVITATION_KEY . ': timeout'
+        );
+    }
+
+    public function testRejectsPushThatNamesSeveralTransactionsWhenEveryLookupFails(): void
+    {
+        $this->adapter->expects($this->exactly(2))
+            ->method('getTransactionStatus')
+            ->willThrowException(new \RuntimeException('timeout'));
+
+        $this->assertRefused(
+            $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]),
+            'reason: status lookup failed: ' . self::KEY . ': timeout; ' . self::INVITATION_KEY . ': timeout'
+        );
+    }
+
     public function testRejectsSuccessPushWithoutTransactionKey(): void
     {
         $this->adapter->expects($this->never())->method('getTransactionStatus');
 
         $this->assertFalse($this->confirms($this->formPush(['brq_transactions' => ''])));
+        $this->assertFalse($this->confirms($this->formPush(['brq_transactions' => ' , '])));
     }
 
     public function testRejectsPushWhoseStatusIsNotOnlyDigits(): void
@@ -131,7 +222,20 @@ class PushStatusConfirmationTest extends TestCase
         $this->assertTrue($this->confirms($this->createMock(JsonPushRequest::class)));
     }
 
-    private function confirms($request): bool
+    private function assertRefused(HttppostPushRequest $request, string $reason): void
+    {
+        $logger = $this->createMock(BuckarooLoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('addDebug')
+            ->with($this->logicalAnd(
+                $this->stringContains('Push not confirmed by Buckaroo | order: 300001011 | '),
+                $this->stringEndsWith($reason)
+            ));
+
+        $this->assertFalse($this->confirms($request, $logger));
+    }
+
+    private function confirms($request, ?BuckarooLoggerInterface $logger = null): bool
     {
         $payment = $this->createMock(Payment::class);
         $payment->method('getMethod')->willReturn('buckaroo_magento2_giftcards');
@@ -147,7 +251,7 @@ class PushStatusConfirmationTest extends TestCase
         return (new PushStatusConfirmation(
             $this->adapter,
             new TransactionMode(),
-            $this->createMock(BuckarooLoggerInterface::class)
+            $logger ?? $this->createMock(BuckarooLoggerInterface::class)
         ))->confirms($order, $request);
     }
 

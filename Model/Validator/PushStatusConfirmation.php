@@ -62,9 +62,9 @@ class PushStatusConfirmation
     /**
      * Whether the push may be processed for this order
      *
-     * Only form pushes that report a successful payment are looked up. Buckaroo must report the
-     * same transaction as paid, for the same invoice, amount and currency. When the lookup fails
-     * the push is refused, so Buckaroo sends it again later.
+     * Only form pushes that report a successful payment are looked up. Buckaroo must report one of
+     * the transactions the push names as paid, for the same invoice, amount and currency. When the
+     * lookup fails the push is refused, so Buckaroo sends it again later.
      *
      * @param OrderInterface       $order
      * @param PushRequestInterface $request
@@ -91,8 +91,8 @@ class PushStatusConfirmation
             return true;
         }
 
-        $transactionKey = (string)$request->getTransactions();
-        if ($transactionKey === '') {
+        $transactionKeys = $this->transactionKeys($request);
+        if ($transactionKeys === []) {
             // Data request pushes (Klarna reservations) have no transaction to look up.
             if (!empty($request->getDatarequest())) {
                 return true;
@@ -101,47 +101,97 @@ class PushStatusConfirmation
             return $this->refuse($order, 'no transaction key');
         }
 
-        $payment = $order->getPayment();
-        try {
-            $status = $this->adapter->getTransactionStatus(
-                str_replace('buckaroo_magento2_', '', (string)$payment->getMethod()),
-                StoreId::normalize($order->getStoreId()),
-                $transactionKey,
-                $this->transactionMode->wasTest($payment)
-            );
-        } catch (\Throwable $exception) {
-            return $this->refuse($order, 'status lookup failed: ' . $exception->getMessage());
-        }
-
-        return $this->matchesBuckaroo($order, $status, $request);
+        return $this->confirmsAnyTransaction($order, $request, $transactionKeys);
     }
 
     /**
-     * Whether Buckaroo reports the transaction as paid, for the invoice, amount and currency of the push
+     * The transaction keys the push names, the last one first
+     *
+     * A push can name several transactions (e.g. a PayPerEmail payment names the invitation and
+     * the payment); the last one is the payment.
+     *
+     * @param PushRequestInterface $request
+     *
+     * @return string[]
+     */
+    private function transactionKeys(PushRequestInterface $request): array
+    {
+        $keys = array_filter(
+            array_map('trim', explode(',', (string)$request->getTransactions())),
+            static fn (string $key): bool => $key !== ''
+        );
+
+        return array_reverse($keys);
+    }
+
+    /**
+     * Whether Buckaroo confirms any of the transactions the push names
      *
      * @param OrderInterface       $order
-     * @param TransactionResponse  $status
      * @param PushRequestInterface $request
+     * @param string[]             $transactionKeys
      *
      * @return bool
      */
-    private function matchesBuckaroo(
+    private function confirmsAnyTransaction(
         OrderInterface $order,
-        TransactionResponse $status,
-        PushRequestInterface $request
+        PushRequestInterface $request,
+        array $transactionKeys
     ): bool {
+        $payment = $order->getPayment();
+        $failures = [];
+        $mismatches = [];
+        foreach ($transactionKeys as $transactionKey) {
+            try {
+                $status = $this->adapter->getTransactionStatus(
+                    str_replace('buckaroo_magento2_', '', (string)$payment->getMethod()),
+                    StoreId::normalize($order->getStoreId()),
+                    $transactionKey,
+                    $this->transactionMode->wasTest($payment)
+                );
+            } catch (\Throwable $exception) {
+                $failures[] = $transactionKey . ': ' . $exception->getMessage();
+                continue;
+            }
+
+            $mismatch = $this->mismatch($status, $request);
+            if ($mismatch === null) {
+                return true;
+            }
+            $mismatches[] = $transactionKey . ': ' . $mismatch;
+        }
+
+        if ($mismatches === []) {
+            return $this->refuse($order, 'status lookup failed: ' . implode('; ', $failures));
+        }
+
+        return $this->refuse($order, implode('; ', array_merge($mismatches, $failures)));
+    }
+
+    /**
+     * Why Buckaroo's status does not confirm the push
+     *
+     * Null when Buckaroo reports the transaction as paid, for the invoice, amount and currency of the push.
+     *
+     * @param TransactionResponse  $status
+     * @param PushRequestInterface $request
+     *
+     * @return string|null
+     */
+    private function mismatch(TransactionResponse $status, PushRequestInterface $request): ?string
+    {
         if ($status->getStatusCode() !== self::STATUS_SUCCESS) {
-            return $this->refuse($order, 'Buckaroo status ' . (string)$status->getStatusCode());
+            return 'Buckaroo status ' . $status->getStatusCode();
         }
 
         if (strcasecmp($status->getInvoice(), (string)$request->getInvoiceNumber()) !== 0
             || strcasecmp($status->getCurrency(), (string)$request->getCurrency()) !== 0
             || !$this->sameAmount($status->getAmount(), (string)$request->getAmount())
         ) {
-            return $this->refuse($order, 'invoice, amount or currency differ from Buckaroo');
+            return 'invoice, amount or currency differ from Buckaroo';
         }
 
-        return true;
+        return null;
     }
 
     /**
