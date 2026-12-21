@@ -169,6 +169,78 @@ class PushSignatureTest extends TestCase
         $this->assertFalse($this->validator->validateSignature([], []));
     }
 
+    public function testRejectsInvalidSignedFieldFormat()
+    {
+        foreach ([['brq_' => 'v'], ['add_note_cust_ref' => 'v'], ['add_note' => 'ref add_info=1']] as $field) {
+            $this->assertFalse($this->validates($this->signed($this->genuineBody($field))), key($field));
+        }
+
+        $body = $this->signed($this->genuineBody());
+        $body['add_note'] = ['x'];
+        $this->assertFalse($this->validates($body));
+    }
+
+    public function testAcceptsRegularParameterNamesAndValues()
+    {
+        $body = $this->signed($this->genuineBody([
+            'ADD_order-id'                => '100000123',
+            'add_email'                   => 'cust_service@shop.nl',
+            'CUST_customerbillingcompany' => 'Smith & Sons (ref=42)',
+        ]));
+
+        $this->assertTrue($this->validates($body));
+    }
+
+    public function testRejectsAReplyForAnotherWebsite()
+    {
+        $this->assertFalse($this->validates($this->signed($this->genuineBody(['brq_websitekey' => 'OTHERSITE'])), 'WEBSITE'));
+    }
+
+    public function testAcceptsTheConfiguredWebsiteInAnyCase()
+    {
+        $this->assertTrue($this->validates($this->signed($this->genuineBody(['brq_websitekey' => 'website'])), 'WEBSITE'));
+    }
+
+    public function testRejectsAReplyWhenTheSecretIsEmpty()
+    {
+        $encryptor = $this->createMock(Encryptor::class);
+        $encryptor->method('decrypt')->willReturn('  ');
+        $validator = new Push(
+            $this->createMock(Data::class),
+            $this->createMock(Account::class),
+            $this->createLogMock(),
+            $encryptor
+        );
+        $body = $this->genuineBody();
+        $body['brq_signature'] = $validator->calculateSignature($body);
+
+        $this->assertFalse($validator->validateSignature($body, array_change_key_case($body, CASE_LOWER)));
+    }
+
+    /**
+     * @param array       $body
+     * @param string|null $websiteKey Configured website key, none when null
+     *
+     * @return bool
+     */
+    private function validates(array $body, ?string $websiteKey = null)
+    {
+        $account = $this->getMockBuilder(Account::class)
+            ->disableOriginalConstructor()
+            ->addMethods(['getMerchantKey', 'getSecretKey'])
+            ->getMock();
+        $account->method('getMerchantKey')->willReturn($websiteKey === null ? null : 'encrypted');
+        $encryptor = $this->createMock(Encryptor::class);
+        $encryptor->method('decrypt')->willReturnCallback(
+            function ($value) use ($websiteKey) {
+                return $value === 'encrypted' ? $websiteKey : self::SECRET;
+            }
+        );
+        $validator = new Push($this->createMock(Data::class), $account, $this->createLogMock(), $encryptor);
+
+        return $validator->validateSignature($body, array_change_key_case($body, CASE_LOWER));
+    }
+
     /**
      * Key shapes taken from real pushes: lower-case brq_, camel-cased service fields, upper-case ADD_ and CUST_.
      *
