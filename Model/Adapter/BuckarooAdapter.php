@@ -268,6 +268,29 @@ class BuckarooAdapter
     }
 
     /**
+     * Full status of one transaction, shaped like the answer to the request that created it
+     *
+     * @param string    $method
+     * @param int|null  $orderStoreId
+     * @param string    $transactionKey
+     * @param bool|null $originalTransactionWasTest
+     *
+     * @throws \Throwable
+     *
+     * @return TransactionResponse
+     */
+    public function getTransactionStatus(
+        string $method,
+        ?int $orderStoreId,
+        string $transactionKey,
+        ?bool $originalTransactionWasTest = null
+    ): TransactionResponse {
+        $this->setClientSdk($method, $orderStoreId, true, $originalTransactionWasTest);
+
+        return $this->buckaroo->transaction($transactionKey)->status();
+    }
+
+    /**
      * Confirms the validity of the provided merchant key and secret key using the Buckaroo SDK.
      *
      * @param string $merchantKey The merchant key to validate.

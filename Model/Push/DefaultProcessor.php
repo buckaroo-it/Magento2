@@ -862,19 +862,22 @@ class DefaultProcessor implements PushProcessorInterface
     }
 
     /**
-     * Check if current transaction ID differs from original
+     * Check if the push does not belong to the order's original transaction
+     *
+     * When the order has a transaction key, a push without one cannot show it belongs to that
+     * payment either, so it is treated as a different transaction.
      *
      * @param string|null $currentTransactionId
      * @return bool
      */
     private function hasDifferentTransactionId(?string $currentTransactionId): bool
     {
-        $originalTransactionKey = $this->payment->getAdditionalInformation(
+        $originalTransactionKey = (string)$this->payment->getAdditionalInformation(
             BuckarooAdapter::BUCKAROO_ORIGINAL_TRANSACTION_KEY_KEY
         );
 
-        return $originalTransactionKey && $currentTransactionId &&
-               $originalTransactionKey !== $currentTransactionId;
+        return $originalTransactionKey !== ''
+            && $originalTransactionKey !== (string)$currentTransactionId;
     }
 
     /**

@@ -28,9 +28,14 @@ use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
 use Buckaroo\Magento2\Model\Push\PushProcessorsFactory;
 use Buckaroo\Magento2\Model\Push\PushTransactionType;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\PushStatusConfirmation;
 use Buckaroo\Magento2\Service\Push\KlarnaMorDataRequestPushDetector;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
+use Magento\Framework\App\ObjectManager;
 
+/**
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ */
 class Push implements PushInterface
 {
     /**
@@ -69,6 +74,11 @@ class Push implements PushInterface
     private KlarnaMorDataRequestPushDetector $klarnaMorDataRequestPushDetector;
 
     /**
+     * @var PushStatusConfirmation
+     */
+    private PushStatusConfirmation $pushStatusConfirmation;
+
+    /**
      * @param BuckarooLoggerInterface           $logger
      * @param RequestPushFactory                $requestPushFactory
      * @param PushProcessorsFactory             $pushProcessorsFactory
@@ -76,6 +86,7 @@ class Push implements PushInterface
      * @param PushTransactionType               $pushTransactionType
      * @param LockManagerWrapper                $lockManager
      * @param KlarnaMorDataRequestPushDetector  $klarnaMorDataRequestPushDetector
+     * @param PushStatusConfirmation|null       $pushStatusConfirmation
      */
     public function __construct(
         BuckarooLoggerInterface $logger,
@@ -84,7 +95,8 @@ class Push implements PushInterface
         OrderRequestService $orderRequestService,
         PushTransactionType $pushTransactionType,
         LockManagerWrapper $lockManager,
-        KlarnaMorDataRequestPushDetector $klarnaMorDataRequestPushDetector
+        KlarnaMorDataRequestPushDetector $klarnaMorDataRequestPushDetector,
+        ?PushStatusConfirmation $pushStatusConfirmation = null
     ) {
         $this->logger = $logger;
         $this->pushRequest = $requestPushFactory->create();
@@ -93,6 +105,8 @@ class Push implements PushInterface
         $this->pushTransactionType = $pushTransactionType;
         $this->lockManager = $lockManager;
         $this->klarnaMorDataRequestPushDetector = $klarnaMorDataRequestPushDetector;
+        $this->pushStatusConfirmation = $pushStatusConfirmation
+            ?? ObjectManager::getInstance()->get(PushStatusConfirmation::class);
     }
 
     /**
@@ -151,6 +165,10 @@ class Push implements PushInterface
                 $this->logger->addDebug('
                     [PUSH] | [Webapi] | [' . __METHOD__ . ':' . __LINE__ . '] - Invalid push signature');
                 throw new BuckarooException(__('Signature from push is incorrect'));
+            }
+
+            if (!$this->pushStatusConfirmation->confirms($order, $this->pushRequest)) {
+                throw new BuckarooException(__('Push could not be confirmed'));
             }
 
             // Get Push Transaction Type

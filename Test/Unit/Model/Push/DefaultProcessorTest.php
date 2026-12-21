@@ -108,6 +108,31 @@ class DefaultProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
         ];
     }
 
+    public static function transactionKeyProvider(): array
+    {
+        return [
+            'same key' => ['ABC', 'ABC', false],
+            'other key' => ['ABC', 'DEF', true],
+            'no key in the push' => ['ABC', null, true],
+            'empty key in the push' => ['ABC', '', true],
+            'no stored key' => [null, 'DEF', false],
+            'nothing stored, nothing sent' => [null, null, false],
+        ];
+    }
+
+    #[DataProvider('transactionKeyProvider')]
+    public function testHasDifferentTransactionId(?string $stored, ?string $current, bool $expected): void
+    {
+        $instance = $this->getInstance();
+        $payment = $this->getFakeMock(Order\Payment::class)->getMock();
+        $payment->method('getAdditionalInformation')
+            ->with(\Buckaroo\Magento2\Model\Method\BuckarooAdapter::BUCKAROO_ORIGINAL_TRANSACTION_KEY_KEY)
+            ->willReturn($stored);
+        $this->setProperty('payment', $payment, $instance);
+
+        $this->assertSame($expected, $this->invokeArgs('hasDifferentTransactionId', [$current], $instance));
+    }
+
     #[DataProvider('pendingPaymentEmailProvider')]
     public function testShouldSendPendingPaymentEmail(
         bool $emailSent,
