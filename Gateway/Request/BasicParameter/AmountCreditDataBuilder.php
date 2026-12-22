@@ -93,7 +93,10 @@ class AmountCreditDataBuilder implements BuilderInterface
         $payment = $paymentDO->getPayment();
 
         // Check for group transactions (mixed/partial payments) OR single giftcard payments
-        $hasGroupTransactions = $this->refundGroupService->hasGroupTransactions($order->getIncrementId());
+        $hasGroupTransactions = $this->refundGroupService->hasGroupTransactions(
+            $order->getIncrementId(),
+            (int)$order->getQuoteId()
+        );
         $isSingleGiftcard = (bool)$payment->getAdditionalInformation('single_giftcard_payment');
 
         $amountAdjustedForGroupTransactions = false;

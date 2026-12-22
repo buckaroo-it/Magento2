@@ -117,8 +117,7 @@ class PaymentFeeCreditmemoTest extends TestCase
         $context->method('getRequest')->willReturn($request);
 
         $groupTransaction = $this->createMock(PaymentGroupTransaction::class);
-        $groupTransaction->method('getAlreadyPaid')->willReturn(34.0);
-        $groupTransaction->method('getGroupTransactionItems')->willReturn($items);
+        $groupTransaction->method('getItemsOfOrder')->willReturn($items);
 
         $giftcardCollection = $this->createMock(GiftcardCollection::class);
         $giftcardCollection->method('getItemByColumnValue')->willReturnMap([

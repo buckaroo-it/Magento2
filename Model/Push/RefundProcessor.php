@@ -233,10 +233,14 @@ class RefundProcessor extends DefaultProcessor
             'refunded_amount' => min($partAmount, (float)$part->getData('refunded_amount') + $refundedAmount),
         ]);
 
-        $stillPaid = round(
-            (float)$this->groupTransaction->getGroupTransactionAmount($this->order->getIncrementId()),
-            2
-        );
+        $stillPaid = 0.0;
+        foreach ($this->groupTransaction->getItemsOfOrder(
+            (string)$this->order->getIncrementId(),
+            (int)$this->order->getQuoteId()
+        ) as $item) {
+            $stillPaid += (float)$item['amount'] - (float)$item['refunded_amount'];
+        }
+        $stillPaid = round($stillPaid, 2);
         $refundedText = $this->formatCommentAmount($refundedAmount);
 
         $this->logger->addDebug(sprintf(

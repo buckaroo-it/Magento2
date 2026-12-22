@@ -74,8 +74,7 @@ class PaymentFeeTest extends TestCase
             ->with($order->getStore())
             ->willReturn(1);
 
-        $this->groupTransaction->method('getAlreadyPaid')->with('000000042')->willReturn(30.0);
-        $this->groupTransaction->method('getGroupTransactionItems')->with('000000042')->willReturn([
+        $this->groupTransaction->expects($this->once())->method('getItemsOfOrder')->with('000000042', 7)->willReturn([
             ['servicecode' => 'ideal', 'amount' => '10.00', 'transaction_id' => 'ID-KEY'],
             ['servicecode' => 'buckaroovoucher', 'amount' => '20.00', 'transaction_id' => 'VC-KEY'],
         ]);
@@ -98,11 +97,12 @@ class PaymentFeeTest extends TestCase
         }
     }
 
-    public function testWithoutGroupItemsTheAlreadyPaidAmountIsOneLine(): void
+    public function testAPaymentInTheBaseCurrencyIsNotConverted(): void
     {
         $this->feeConfig->method('getSalesDisplayType')->willReturn(1);
-        $this->groupTransaction->method('getAlreadyPaid')->willReturn(34.0);
-        $this->groupTransaction->method('getGroupTransactionItems')->willReturn([]);
+        $this->groupTransaction->method('getItemsOfOrder')->willReturn([
+            ['servicecode' => 'ideal', 'amount' => '34.00', 'transaction_id' => 'ID-KEY'],
+        ]);
 
         // The same currency needs no conversion, whatever rate is stored.
         $totals = $this->helper()->getTotals($this->makeOrder('EUR', 'EUR', 2.0));
@@ -110,7 +110,7 @@ class PaymentFeeTest extends TestCase
         $this->assertSame(
             [
                 ['buckaroo_fee', 2.0, 3.0, 'Payment Fee (Excl. Tax)', []],
-                ['buckaroo_already_paid', 34.0, 34.0, 'Paid with Giftcard / Voucher', []],
+                ['buckaroo_already_paid_ID-KEY', 34.0, 34.0, 'Paid with Ideal', []],
             ],
             $this->lines($totals)
         );
@@ -119,19 +119,19 @@ class PaymentFeeTest extends TestCase
     public function testWithoutAConversionRateTheAmountIsKept(): void
     {
         $this->feeConfig->method('getSalesDisplayType')->willReturn(1);
-        $this->groupTransaction->method('getAlreadyPaid')->willReturn(34.0);
-        $this->groupTransaction->method('getGroupTransactionItems')->willReturn([]);
+        $this->groupTransaction->method('getItemsOfOrder')->willReturn([
+            ['servicecode' => 'ideal', 'amount' => '34.00', 'transaction_id' => 'ID-KEY'],
+        ]);
 
         $totals = $this->helper()->getTotals($this->makeOrder('EUR', 'USD', 0.0));
 
-        $this->assertSame(['buckaroo_already_paid', 34.0, 34.0, 'Paid with Giftcard / Voucher', []], $this->lines($totals)[1]);
+        $this->assertSame(['buckaroo_already_paid_ID-KEY', 34.0, 34.0, 'Paid with Ideal', []], $this->lines($totals)[1]);
     }
 
     public function testNothingPaidYetShowsOnlyTheFee(): void
     {
         $this->feeConfig->method('getSalesDisplayType')->willReturn(1);
-        $this->groupTransaction->method('getAlreadyPaid')->willReturn(0.0);
-        $this->groupTransaction->expects($this->never())->method('getGroupTransactionItems');
+        $this->groupTransaction->method('getItemsOfOrder')->willReturn([]);
 
         $totals = $this->helper()->getTotals($this->makeOrder('EUR', 'EUR', 1.0));
 
@@ -141,7 +141,6 @@ class PaymentFeeTest extends TestCase
     public function testAFeeWithOnlyABaseAmountIsStillShown(): void
     {
         $this->feeConfig->method('getSalesDisplayType')->willReturn(1);
-        $this->groupTransaction->method('getAlreadyPaid')->willReturn(0.0);
 
         $totals = $this->helper()->getTotals(new DataObject(['buckaroo_fee' => 0.0, 'base_buckaroo_fee' => 3.0]));
 
@@ -163,8 +162,7 @@ class PaymentFeeTest extends TestCase
 
     public function testACreditmemoOfAnOrderWithoutPartialPaymentsHasNoRefundRows(): void
     {
-        $this->groupTransaction->method('getAlreadyPaid')->willReturn(0.0);
-        $this->groupTransaction->expects($this->never())->method('getGroupTransactionItems');
+        $this->groupTransaction->method('getItemsOfOrder')->willReturn([]);
 
         $this->assertSame([], $this->creditmemoRows());
     }
@@ -175,8 +173,7 @@ class PaymentFeeTest extends TestCase
     public function testAPostedPartOfAVoucherIsOffered(): void
     {
         $this->params = ['creditmemo' => ['buckaroo_already_paid' => ['VC-KEY|buckaroovoucher|10' => '3']]];
-        $this->groupTransaction->method('getAlreadyPaid')->willReturn(10.0);
-        $this->groupTransaction->method('getGroupTransactionItems')->willReturn([
+        $this->groupTransaction->method('getItemsOfOrder')->willReturn([
             $this->groupItem('VC-KEY', 'buckaroovoucher', 10.00),
         ]);
 
@@ -185,8 +182,7 @@ class PaymentFeeTest extends TestCase
 
     public function testAnOtherMethodBeforeTheVoucherDoesNotHideIt(): void
     {
-        $this->groupTransaction->method('getAlreadyPaid')->willReturn(24.0);
-        $this->groupTransaction->method('getGroupTransactionItems')->willReturn([
+        $this->groupTransaction->method('getItemsOfOrder')->willReturn([
             $this->groupItem('ID-KEY', 'ideal', 14.00),
             $this->groupItem('VC-KEY', 'buckaroovoucher', 10.00),
         ]);
@@ -199,8 +195,7 @@ class PaymentFeeTest extends TestCase
      */
     public function testAGiftcardNotRefundableInPartsOffersItsWholeAmount(): void
     {
-        $this->groupTransaction->method('getAlreadyPaid')->willReturn(20.0);
-        $this->groupTransaction->method('getGroupTransactionItems')->willReturn([
+        $this->groupTransaction->method('getItemsOfOrder')->willReturn([
             $this->groupItem('GA-KEY', 'vvvgiftcard', 10.00, 4.00),
             $this->groupItem('GB-KEY', 'vvvgiftcard', '10.0000', 10.00),
         ]);
@@ -254,6 +249,7 @@ class PaymentFeeTest extends TestCase
         $order->method('getBaseCurrencyCode')->willReturn($baseCurrency);
         $order->method('getOrderCurrencyCode')->willReturn($orderCurrency);
         $order->setData([
+            'quote_id'                     => '7',
             'base_to_order_rate'           => $rate,
             'buckaroo_fee'                 => 2.0,
             'buckaroo_fee_tax_amount'      => 0.42,

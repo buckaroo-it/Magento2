@@ -591,14 +591,22 @@ class PaymentGroupTransaction extends AbstractHelper
      */
     public function getItemsOfOrder(string $incrementId, ?int $quoteId): array
     {
-        $items = $this->getGroupTransactionItems($incrementId);
-        if ((int)$quoteId === 0) {
-            return array_values($items);
-        }
+        return self::ofCart($this->getGroupTransactionItems($incrementId), $quoteId);
+    }
 
+    /**
+     * The part-payments of the cart an order was placed from, and those stored without a cart
+     *
+     * @param GroupTransaction[] $items
+     * @param int|null           $quoteId null or 0 when the order has no cart: all part-payments
+     *
+     * @return GroupTransaction[]
+     */
+    public static function ofCart(array $items, ?int $quoteId): array
+    {
         return array_values(array_filter(
             $items,
-            static fn($item): bool => in_array((int)$item['quote_id'], [0, (int)$quoteId], true)
+            static fn($item): bool => !$quoteId || in_array((int)($item['quote_id'] ?? 0), [0, $quoteId], true)
         ));
     }
 

@@ -254,6 +254,37 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     }
 
     /**
+     * Only what the cart of the order paid is refunded, on that part-payment and on the other payment
+     */
+    public function testARefundUsesThePartPaymentsOfTheCartOfTheOrder(): void
+    {
+        $row = function (string $key, string $service, float $amount, ?int $quoteId): GroupTransaction {
+            $item = $this->getFakeMock(GroupTransaction::class)->onlyMethods([])->getMock();
+
+            return $item->setData([
+                'entity_id' => crc32($key), 'transaction_id' => $key, 'servicecode' => $service,
+                'amount' => $amount, 'refunded_amount' => null, 'status' => '190', 'quote_id' => $quoteId,
+            ]);
+        };
+        $items = [
+            'OTHER-CARD'  => $row('OTHER-CARD', 'buckaroovoucher', 25.0, 8),
+            'OTHER-IDEAL' => $row('OTHER-IDEAL', 'ideal', 40.0, 8),
+            'OWN-CARD'    => $row('OWN-CARD', 'buckaroovoucher', 10.0, 7),
+            'OWN-IDEAL'   => $row('OWN-IDEAL', 'ideal', 30.0, null),
+        ];
+        $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn(array_values($items));
+        $this->paymentGroupTransaction->method('getGroupTransactionByTrxId')
+            ->willReturnCallback(static fn(string $key): GroupTransaction => $items[$key]);
+        $paymentDO = $this->createPaymentDataObject(40.00);
+        $paymentDO->getOrder()->getOrder()->method('getQuoteId')->willReturn('7');
+
+        $buildSubject = ['payment' => $paymentDO, 'amount' => 40.00];
+        $this->service->refundGroupTransactions($buildSubject);
+
+        $this->assertSame([['buckaroovoucher', 10.0, 'OWN-CARD'], ['ideal', 30.0, 'OWN-IDEAL']], $this->sent);
+    }
+
+    /**
      * Credit memo form flow: the posted giftcard amount is refunded on the giftcard, the rest on
      * the other payment of the order (service code stored in upper case).
      */
@@ -998,7 +1029,9 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     public function testAmountLeftWithStoredGroupAmount(float $amount, float $groupAmount, float $expected): void
     {
         $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([]);
-        $this->paymentGroupTransaction->method('getGroupTransactionAmount')->with('000000077')->willReturn($groupAmount);
+        $this->paymentGroupTransaction->method('getItemsOfOrder')->with('000000077')->willReturn([
+            ['amount' => $groupAmount, 'refunded_amount' => null],
+        ]);
 
         $buildSubject = ['payment' => $this->createPaymentDataObject(40.00), 'amount' => $amount];
 
@@ -1028,7 +1061,9 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
     public function testNegativeAdjustmentIsResetForGiftcardOrders(float $groupAmount, array $creditmemoParams, int $resets): void
     {
         $this->paymentGroupTransaction->method('getAnyGroupTransactionItems')->willReturn([]);
-        $this->paymentGroupTransaction->method('getGroupTransactionAmount')->willReturn($groupAmount);
+        $this->paymentGroupTransaction->method('getItemsOfOrder')->willReturn([
+            ['amount' => $groupAmount, 'refunded_amount' => null],
+        ]);
         $this->request->method('getParams')->willReturn(['creditmemo' => $creditmemoParams]);
 
         $paymentDO = $this->createPaymentDataObject(40.00);

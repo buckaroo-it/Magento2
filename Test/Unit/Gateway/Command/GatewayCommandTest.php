@@ -889,7 +889,7 @@ class GatewayCommandTest extends BaseTest
         $payRemainderClient = $this->createMock(TransactionPayRemainder::class);
         $payRemainderClient->expects($this->once())
             ->method('setServiceAction')
-            ->with(self::ORDER_INCREMENT_ID)
+            ->with(self::ORDER_INCREMENT_ID, 7)
             ->willReturn('payRemainder');
 
         $this->expectLockAcquiredAndReleased();
@@ -954,6 +954,7 @@ class GatewayCommandTest extends BaseTest
     {
         $order = $this->createMock(Order::class);
         $order->method('getIncrementId')->willReturn(self::ORDER_INCREMENT_ID);
+        $order->method('getQuoteId')->willReturn('7');
 
         $orderAdapter = $this->createMock(OrderAdapterInterfaceStub::class);
         $orderAdapter->method('getOrder')->willReturn($order);

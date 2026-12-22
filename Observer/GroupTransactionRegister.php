@@ -88,7 +88,10 @@ class GroupTransactionRegister implements ObserverInterface
 
         $order = $invoice->getOrder();
 
-        $items = $this->groupTransaction->getGroupTransactionItems($order->getIncrementId());
+        $items = $this->groupTransaction->getItemsOfOrder(
+            (string)$order->getIncrementId(),
+            (int)$order->getQuoteId()
+        );
         foreach ($items as $item) {
             $this->logger->addDebug(sprintf(
                 '[GROUP_TRANSACTION] | [Observer] | [%s:%s] - Set Order Total Paid | orderTotalPaid: %s',

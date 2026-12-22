@@ -19,6 +19,7 @@ use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
 use Magento\Framework\Setup\ModuleDataSetupInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 class SetCartOnPartPaymentsTest extends TestCase
 {
@@ -28,6 +29,9 @@ class SetCartOnPartPaymentsTest extends TestCase
     /** @var array[] */
     private $updates = [];
 
+    /** @var string[] */
+    private $warnings = [];
+
     public function testCartIsTakenFromTheOrderAndElseFromTheOnlyActiveCart(): void
     {
         // 100000001 has an order, 100000002 two orders, 000000003 only a cart, 100000004 nothing
@@ -35,21 +39,33 @@ class SetCartOnPartPaymentsTest extends TestCase
             [5 => '100000001', 6 => '100000002', 8 => '000000003', 9 => '100000001', 12 => '100000004'],
             ['100000001', '100000002', '100000002'],
             ['100000001' => '11'],
-            ['000000003' => '13']
+            ['000000003' => '13'],
+            ['100000002', '100000004', '100000004']
         );
 
         $this->assertSame([[11, [5, 9]], [13, [8]]], $this->updates);
         $numbers = ['100000001', '100000002', '000000003', '100000004'];
         $this->assertSame([
             ['p_group', ['quote_id IS NULL' => null, 'entity_id > ?' => 0]],
-            ['p_sales_order', ['increment_id IN (?)' => $numbers, 'quote_id IS NOT NULL' => null, 'COUNT(*) = ?' => 1]],
+            ['p_sales_order', [
+                'increment_id IN (?)' => $numbers,
+                'quote_id IS NOT NULL' => null,
+                'GROUP BY' => 'increment_id',
+                'COUNT(*) = ?' => 1,
+            ]],
             ['p_sales_order', ['increment_id IN (?)' => $numbers]],
             ['p_quote', [
                 'reserved_order_id IN (?)' => ['000000003', '100000004'],
                 'is_active = ?' => 1,
+                'GROUP BY' => 'reserved_order_id',
                 'COUNT(*) = ?' => 1,
             ]],
+            ['p_group', ['quote_id IS NULL' => null, 'status = ?' => '190']],
         ], $this->selects);
+        $this->assertSame(
+            ['[BUCKAROO] SetCartOnPartPayments: no cart found for the part-payments under 100000002, 100000004.'],
+            $this->warnings
+        );
     }
 
     public function testCartsAreNotReadWhenEveryNumberHasAnOrder(): void
@@ -75,15 +91,15 @@ class SetCartOnPartPaymentsTest extends TestCase
 
         $this->assertSame([[11, range(1, 500)], [11, [501]]], $this->updates);
         $starts = [];
-        foreach ($this->selects as [$table, $conditions]) {
-            if ($table === 'p_group') {
+        foreach (array_column($this->selects, 1) as $conditions) {
+            if (isset($conditions['entity_id > ?'])) {
                 $starts[] = $conditions['entity_id > ?'];
             }
         }
         $this->assertSame([0, 500], $starts);
     }
 
-    private function apply(array $rows, array $withOrder, array $orderCarts, array $activeCarts): void
+    private function apply(array $rows, array $withOrder, array $orderCarts, array $activeCarts, array $left = []): void
     {
         $open = new \SplObjectStorage();
         $connection = $this->createMock(AdapterInterface::class);
@@ -93,10 +109,8 @@ class SetCartOnPartPaymentsTest extends TestCase
 
             return $open[$select];
         };
-        $connection->method('fetchCol')->willReturnCallback(static function (Select $select) use ($run, $withOrder): array {
-            $run($select);
-
-            return $withOrder;
+        $connection->method('fetchCol')->willReturnCallback(static function (Select $select) use ($run, $withOrder, $left): array {
+            return $run($select)['table'] === 'p_group' ? $left : $withOrder;
         });
         $connection->method('fetchPairs')->willReturnCallback(
             static function (Select $select) use ($run, $rows, $orderCarts, $activeCarts): array {
@@ -119,13 +133,17 @@ class SetCartOnPartPaymentsTest extends TestCase
             return 1;
         });
 
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->method('warning')->willReturnCallback(function (string $message): void {
+            $this->warnings[] = $message;
+        });
         $setup = $this->createMock(ModuleDataSetupInterface::class);
         $setup->method('getConnection')->willReturn($connection);
         $setup->method('getTable')->willReturnCallback(
             static fn(string $name): string => $name === 'buckaroo_magento2_group_transaction' ? 'p_group' : 'p_' . $name
         );
 
-        $patch = new SetCartOnPartPayments($setup);
+        $patch = new SetCartOnPartPayments($setup, $logger);
         $this->assertSame($patch, $patch->apply());
         $this->assertSame([], $patch->getAliases());
         $this->assertSame([], SetCartOnPartPayments::getDependencies());
@@ -148,7 +166,7 @@ class SetCartOnPartPaymentsTest extends TestCase
 
             return $select;
         });
-        $select->method('group')->willReturnSelf();
+        $select->method('group')->willReturnCallback(static fn(string $column): Select => $condition('GROUP BY', $column));
         $select->method('where')->willReturnCallback($condition);
         $select->method('having')->willReturnCallback($condition);
         $select->method('from')->willReturnCallback(static function (string $table) use ($open, $select): Select {

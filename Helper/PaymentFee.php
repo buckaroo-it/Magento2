@@ -189,52 +189,41 @@ class PaymentFee extends AbstractHelper implements ResetAfterRequestInterface
     public function addAlreadyPayedTotals($dataObject, array &$totals)
     {
         $orderId = $this->getOrderIncrementId($dataObject);
-        $alreadyPayed = $this->groupTransaction->getAlreadyPaid($orderId);
+        $items = $orderId === null
+            ? []
+            : $this->groupTransaction->getItemsOfOrder((string)$orderId, $this->getQuoteId($dataObject));
 
         // For orders (not creditmemos), if there's an already paid amount, adjust totals accordingly
-        if (!$dataObject instanceof Creditmemo && $alreadyPayed > 0) {
+        if (!$dataObject instanceof Creditmemo && $items !== []) {
             // Remove the fee line if previously added
             unset($totals['buckaroo_fee']);
 
             // Break down each payment method instead of showing one combined line
-            $items = $this->groupTransaction->getGroupTransactionItems($orderId);
+            foreach ($items as $item) {
+                $servicecode = $item['servicecode'];
+                $amount = (float)$item['amount'];
 
-            if (!empty($items)) {
-                foreach ($items as $item) {
-                    $servicecode = $item['servicecode'];
-                    $amount = (float)$item['amount'];
+                // A giftcard or voucher has its own label; other methods (ideal, alipay, ...) their code
+                $label = __(
+                    'Paid with %1',
+                    $this->getPartialPaymentMethods()->getLabel($servicecode) ?? ucfirst($servicecode)
+                );
 
-                    // A giftcard or voucher has its own label; other methods (ideal, alipay, ...) their code
-                    $label = __(
-                        'Paid with %1',
-                        $this->getPartialPaymentMethods()->getLabel($servicecode) ?? ucfirst($servicecode)
-                    );
-
-                    $this->addTotalToTotals(
-                        $totals,
-                        'buckaroo_already_paid_' . $item['transaction_id'],
-                        $amount,
-                        $this->toBaseCurrencyAmount($dataObject, $amount),
-                        $label
-                    );
-                }
-            } else {
-                // Fallback to old behavior if no items found
                 $this->addTotalToTotals(
                     $totals,
-                    'buckaroo_already_paid',
-                    $alreadyPayed,
-                    $this->toBaseCurrencyAmount($dataObject, (float)$alreadyPayed),
-                    __('Paid with Giftcard / Voucher')
+                    'buckaroo_already_paid_' . $item['transaction_id'],
+                    $amount,
+                    $this->toBaseCurrencyAmount($dataObject, $amount),
+                    $label
                 );
             }
+
             return;
         }
 
         // Handling creditmemo cases
-        if ($orderId !== null && $alreadyPayed > 0) {
+        if ($items !== []) {
             $requestParams = $this->_request->getParams();
-            $items = $this->groupTransaction->getGroupTransactionItems($orderId);
             // Posted amounts per transaction id: several vouchers (or the same giftcard brand twice)
             // share one service code, so the service code cannot tell their amounts apart
             $postedAmounts = [];
@@ -349,6 +338,18 @@ class PaymentFee extends AbstractHelper implements ResetAfterRequestInterface
             return $dataObject->getOrder()->getIncrementId();
         }
         return null;
+    }
+
+    /**
+     * The cart the order was placed from
+     *
+     * @param Order|Invoice|Creditmemo $dataObject
+     *
+     * @return int
+     */
+    private function getQuoteId($dataObject): int
+    {
+        return (int)($dataObject instanceof Order ? $dataObject : $dataObject->getOrder())->getQuoteId();
     }
 
     /**

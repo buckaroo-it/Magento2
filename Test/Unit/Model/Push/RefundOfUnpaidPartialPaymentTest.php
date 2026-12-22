@@ -214,7 +214,9 @@ class RefundOfUnpaidPartialPaymentTest extends \Buckaroo\Magento2\Test\BaseTest
     {
         $groupTransaction = $this->getFakeMock('Buckaroo\Magento2\Helper\PaymentGroupTransaction')->getMock();
         $groupTransaction->method('getGroupTransactionByTrxId')->with(self::PART)->willReturn($part);
-        $groupTransaction->method('getGroupTransactionAmount')->willReturn($stillPaid);
+        $groupTransaction->method('getItemsOfOrder')->willReturn([
+            ['amount' => $stillPaid + 2, 'refunded_amount' => 2],
+        ]);
 
         return $groupTransaction;
     }

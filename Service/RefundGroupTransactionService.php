@@ -174,14 +174,14 @@ class RefundGroupTransactionService
      *
      * OR is a single giftcard payment (stored in payment additional_information)
      *
-     * @param string $orderIncrementId Order increment ID
+     * @param string   $orderIncrementId Order increment ID
+     * @param int|null $quoteId The cart the order was placed from
      * @return bool True if order has giftcard/group transactions, false otherwise
      */
-    public function hasGroupTransactions(string $orderIncrementId): bool
+    public function hasGroupTransactions(string $orderIncrementId, ?int $quoteId = null): bool
     {
         // Check for mixed/partial payments in group_transaction table
-        $groupTransactionAmount = $this->paymentGroupTransaction->getGroupTransactionAmount($orderIncrementId);
-        if ($groupTransactionAmount > 0) {
+        if ($this->paymentGroupTransaction->getItemsOfOrder($orderIncrementId, $quoteId) !== []) {
             return true;
         }
 
@@ -390,9 +390,13 @@ class RefundGroupTransactionService
         }
 
         if ($this->amountLeftToRefund >= 0.01) {
-            $groupTransactionAmount = $this->paymentGroupTransaction->getGroupTransactionAmount(
-                $order->getIncrementId()
-            );
+            $groupTransactionAmount = 0.0;
+            foreach ($this->paymentGroupTransaction->getItemsOfOrder(
+                (string)$order->getIncrementId(),
+                (int)$order->getQuoteId()
+            ) as $item) {
+                $groupTransactionAmount += (float)$item['amount'] - (float)$item['refunded_amount'];
+            }
             if (($groupTransactionAmount > 0.01)
                 && empty($requestParams['creditmemo']['buckaroo_already_paid'])
                 && !empty($requestParams['creditmemo']['adjustment_negative'])
@@ -552,7 +556,10 @@ class RefundGroupTransactionService
      */
     private function refundGiftcardTransactionsAutomatically(array $buildSubject, Order $order): void
     {
-        $groupTransactions = $this->paymentGroupTransaction->getAnyGroupTransactionItems($order->getIncrementId());
+        $groupTransactions = PaymentGroupTransaction::ofCart(
+            $this->paymentGroupTransaction->getAnyGroupTransactionItems($order->getIncrementId()),
+            (int)$order->getQuoteId()
+        );
 
         foreach ($groupTransactions as $transaction) {
             $servicecode = $transaction->getData('servicecode');
@@ -612,7 +619,10 @@ class RefundGroupTransactionService
      */
     private function getNonGiftcardGroupTransaction($order)
     {
-        $groupTransactions = $this->paymentGroupTransaction->getAllGroupTransactionItems($order->getIncrementId());
+        $groupTransactions = PaymentGroupTransaction::ofCart(
+            $this->paymentGroupTransaction->getAllGroupTransactionItems($order->getIncrementId()),
+            (int)$order->getQuoteId()
+        );
 
         foreach ($groupTransactions as $transaction) {
             $servicecode = $transaction->getData('servicecode');
@@ -803,7 +813,10 @@ class RefundGroupTransactionService
                 $planned += max(0.0, $value);
             }
         } else {
-            $items = $this->paymentGroupTransaction->getAnyGroupTransactionItems($order->getIncrementId());
+            $items = PaymentGroupTransaction::ofCart(
+                $this->paymentGroupTransaction->getAnyGroupTransactionItems($order->getIncrementId()),
+                (int)$order->getQuoteId()
+            );
             foreach ($items as $transaction) {
                 if ($this->isSuccessful($transaction) && $this->isGiftcardService($transaction->getServicecode())) {
                     $planned += max(0.0, $this->getLeftOnTransaction($transaction));

@@ -469,7 +469,9 @@ class RefundProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
     {
         $groupTransaction = $this->createMock(PaymentGroupTransaction::class);
         $groupTransaction->method('getGroupTransactionByTrxId')->with(self::PART)->willReturn($part);
-        $groupTransaction->method('getGroupTransactionAmount')->with('300000376')->willReturn($stillPaid);
+        $groupTransaction->method('getItemsOfOrder')->with('300000376')->willReturn([
+            ['amount' => $stillPaid + 2, 'refunded_amount' => 2],
+        ]);
 
         return $groupTransaction;
     }

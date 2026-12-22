@@ -159,7 +159,9 @@ class RequestBodyBuilder
     }
 
     /**
-     * Reserved order id of the quote, reserving one on the first partial payment
+     * Reserve the order number of the cart, or check the one it has
+     *
+     * A number that an order or another cart uses is replaced; the cart is saved when its number changes.
      *
      * @param Quote $quote
      *
