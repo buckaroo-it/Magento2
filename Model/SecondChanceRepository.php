@@ -850,7 +850,11 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
             // Apply the reserved order ID with suffix to the new quote, together with what was already
             // paid under it from an earlier restored cart
             $quote->setReservedOrderId($newOrderId);
-            $this->groupTransaction->moveToCart((string)$newOrderId, (int)$quote->getId());
+            $this->groupTransaction->moveToCart(
+                (string)$newOrderId,
+                $this->getEarlierRestoredCartIds($quote, (string)$newOrderId),
+                (int)$quote->getId()
+            );
 
             $this->checkoutSession->clearQuote();
             $this->checkoutSession->clearStorage();
@@ -938,6 +942,30 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
     private function isIncrementIdUsed(string $incrementId, ?int $storeId = null): bool
     {
         return (bool) $this->loadOrder($incrementId, $storeId)->getId();
+    }
+
+    /**
+     * The carts that were restored for the same shopper, in the same store, with the same follow-up order number
+     *
+     * @param Quote  $quote
+     * @param string $newOrderId
+     *
+     * @return int[]
+     */
+    private function getEarlierRestoredCartIds(Quote $quote, string $newOrderId): array
+    {
+        $email = (string)$quote->getCustomerEmail();
+        if ($email === '') {
+            return [];
+        }
+
+        $collection = $this->quoteCollectionFactory->create();
+        $collection->addFieldToFilter('reserved_order_id', ['eq' => $newOrderId])
+            ->addFieldToFilter('store_id', ['eq' => (int)$quote->getStoreId()])
+            ->addFieldToFilter('customer_email', ['eq' => $email])
+            ->addFieldToFilter('entity_id', ['neq' => (int)$quote->getId()]);
+
+        return array_map('intval', $collection->getColumnValues('entity_id'));
     }
 
     /**

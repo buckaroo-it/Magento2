@@ -233,7 +233,7 @@ class ApplyServiceTest extends TestCase
             'RequiredAction' => ['PayRemainderDetails' => ['RemainderAmount' => 24.0, 'Currency' => 'EUR']],
         ], '10.00');
         $this->client->method('placeRequest')->willReturn(['object' => $response]);
-        $this->groupTransaction->method('getAlreadyPaid')->with('000000042')->willReturn(10.0);
+        $this->groupTransaction->method('getAlreadyPaid')->with('000000042', 5)->willReturn(10.0);
         $transaction = $this->createMock(GroupTransaction::class);
         $this->groupTransaction->method('getByTransactionIdWithName')->with('KEY')->willReturn($transaction);
 

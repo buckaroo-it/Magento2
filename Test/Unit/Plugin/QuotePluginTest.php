@@ -21,7 +21,7 @@ use Magento\Quote\Model\Quote;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The cart under test has id 7. Part-payments are given as [reserved order number => cart that made them].
+ * The cart under test has id 7. Part-payments are given as [reserved order number => carts that made them].
  */
 class QuotePluginTest extends TestCase
 {
@@ -31,6 +31,14 @@ class QuotePluginTest extends TestCase
     public function testCartWithItsOwnPartPaymentsKeepsItsNumber(): void
     {
         $quote = $this->reserve('300000001', ['300000001' => 7], ['300000002']);
+
+        $this->assertSame('300000001', $quote->getReservedOrderId());
+        $this->assertSame(0, $this->reservations);
+    }
+
+    public function testCartKeepsTheNumberItPaidUnderWhenAnotherCartPaidUnderItToo(): void
+    {
+        $quote = $this->reserve('300000001', ['300000001' => [8, 7]], ['300000002']);
 
         $this->assertSame('300000001', $quote->getReservedOrderId());
         $this->assertSame(0, $this->reservations);
@@ -96,10 +104,10 @@ class QuotePluginTest extends TestCase
     {
         $groupTransaction = $this->createMock(PaymentGroupTransaction::class);
         $groupTransaction->method('isGroupTransaction')->willReturnCallback(
-            static fn($orderId, ?int $quoteId = null): bool => ($carts[$orderId] ?? null) === $quoteId
+            static fn($orderId, ?int $quoteId = null): bool => in_array($quoteId, (array)($carts[$orderId] ?? []), true)
         );
         $groupTransaction->method('hasPartPaymentsOfAnotherCart')->willReturnCallback(
-            static fn(string $orderId, int $quoteId): bool => isset($carts[$orderId]) && $carts[$orderId] !== $quoteId
+            static fn(string $orderId, int $quoteId): bool => array_diff((array)($carts[$orderId] ?? []), [$quoteId]) !== []
         );
 
         $quote = $this->getMockBuilder(Quote::class)->disableOriginalConstructor()->onlyMethods(['getId'])->getMock();
@@ -110,7 +118,10 @@ class QuotePluginTest extends TestCase
             $quote,
             function () use ($quote, &$newNumbers) {
                 $this->reservations++;
-                $quote->setReservedOrderId(array_shift($newNumbers));
+                // Like Magento: a cart that has a number keeps it
+                if (!$quote->getReservedOrderId()) {
+                    $quote->setReservedOrderId(array_shift($newNumbers));
+                }
 
                 return $quote;
             }

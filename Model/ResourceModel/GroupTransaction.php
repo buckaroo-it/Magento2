@@ -48,19 +48,20 @@ class GroupTransaction extends AbstractDb
     }
 
     /**
-     * Set the cart of every transaction under a reserved order number.
+     * Set the cart of the transactions that other carts made under a reserved order number.
      *
      * @param string $orderId
+     * @param int[]  $fromQuoteIds
      * @param int    $quoteId
      * @return int number of updated rows
      * @throws LocalizedException
      */
-    public function updateQuoteId(string $orderId, int $quoteId): int
+    public function updateQuoteId(string $orderId, array $fromQuoteIds, int $quoteId): int
     {
         return $this->getConnection()->update(
             $this->getMainTable(),
             ['quote_id' => $quoteId],
-            ['order_id = ?' => $orderId]
+            ['order_id = ?' => $orderId, 'quote_id IN (?)' => $fromQuoteIds]
         );
     }
 }

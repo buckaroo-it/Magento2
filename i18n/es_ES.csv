@@ -620,6 +620,7 @@
 "This payment method is not available.","Este método de pago no está disponible."
 "Too many attempts. Please try again later.","Demasiados intentos. Inténtelo de nuevo más tarde."
 "The payment service could not be reached. Please try again in a moment.","No se ha podido contactar con el servicio de pago. Inténtelo de nuevo en un momento."
+"The order number could not be reserved. Please try again.","No se ha podido reservar el número de pedido. Inténtelo de nuevo."
 "You paid successfully.","Ha pagado correctamente."
 "Your vouchers do not cover the order total yet. Apply a voucher for the remaining amount or choose another payment method.","Sus vales aún no cubren el total del pedido. Aplique un vale para el importe restante o elija otro método de pago."
 "Your vouchers cover the full order amount. Place your order to finish.","Sus vales cubren el importe total del pedido. Realice su pedido para finalizar."

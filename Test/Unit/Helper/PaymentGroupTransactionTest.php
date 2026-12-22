@@ -431,9 +431,16 @@ class PaymentGroupTransactionTest extends TestCase
 
     public function testPartPaymentsAreMovedToACart(): void
     {
-        $this->resource->expects($this->once())->method('updateQuoteId')->with('000000042-1', 9)->willReturn(2);
+        $this->resource->expects($this->once())->method('updateQuoteId')->with('000000042-1', [7, 8], 9)->willReturn(2);
 
-        $this->helper->moveToCart('000000042-1', 9);
+        $this->helper->moveToCart('000000042-1', [7, 8], 9);
+    }
+
+    public function testNothingIsMovedWithoutEarlierCarts(): void
+    {
+        $this->resource->expects($this->never())->method('updateQuoteId');
+
+        $this->helper->moveToCart('000000042-1', [], 9);
     }
 
     public function testItemsNotRefundedAreReindexed(): void
@@ -466,6 +473,17 @@ class PaymentGroupTransactionTest extends TestCase
 
         $this->assertSame([4 => $item], $this->helper->getActiveItemsWithName('000000042'));
         $this->assertSame([['order_id', ['eq' => '000000042']], ['status', ['eq' => '190']]], $this->filters);
+    }
+
+    public function testActiveItemsWithNameOfACart(): void
+    {
+        $collection = $this->collection([]);
+        $collection->method('getSelect')->willReturn($this->labelJoin());
+        $this->collectionFactory->method('create')->willReturn($collection);
+
+        $this->helper->getActiveItemsWithName('000000042', 7);
+
+        $this->assertContains(['quote_id', ['eq' => 7]], $this->filters);
     }
 
     public function testActiveItemsWithNameWithoutOrderIsEmpty(): void

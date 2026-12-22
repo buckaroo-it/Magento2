@@ -578,6 +578,36 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->assertEquals($secondChance, $result, 'getSecondChanceByToken should return the expected SecondChance object');
     }
 
+    /**
+     * Only carts of the same shopper and store hand over what was paid
+     */
+    private function assertOnlyCartsOfTheShopperAreRead(\ArrayObject $filters): void
+    {
+        $this->assertSame(
+            [
+                'reserved_order_id' => ['eq' => '000000001-1'],
+                'store_id' => ['eq' => 1],
+                'customer_email' => ['eq' => 'jan@example.com'],
+                'entity_id' => ['neq' => 999],
+            ],
+            $filters->getArrayCopy()
+        );
+    }
+
+    private function getEarlierCarts(\ArrayObject $filters)
+    {
+        $collection = $this->getFakeMock(\Magento\Quote\Model\ResourceModel\Quote\Collection::class, true);
+        $collection->method('addFieldToFilter')->willReturnCallback(
+            function ($field, $condition) use ($filters, $collection) {
+                $filters[$field] = $condition;
+                return $collection;
+            }
+        );
+        $collection->method('getColumnValues')->with('entity_id')->willReturn(['998']);
+
+        return $collection;
+    }
+
     public function testGetSecondChanceByTokenDeactivatesEarlierRestoredQuotes()
     {
         $token = 'test_token';
@@ -606,11 +636,13 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
         $order->method('getId')->willReturn(123);
 
         $newQuote = $this->getFakeMock(\Buckaroo\Magento2\Test\Unit\Stubs\QuoteStub::class, false)
-            ->onlyMethods(['getId', 'getCustomerId', 'setReservedOrderId', 'getAllVisibleItems'])
+            ->onlyMethods(['getId', 'getCustomerId', 'setReservedOrderId', 'getAllVisibleItems', 'getCustomerEmail', 'getStoreId'])
             ->getMock();
         $newQuote->method('getId')->willReturn(999);
         $newQuote->method('getAllVisibleItems')->willReturn([$this->getFakeMock(\Magento\Quote\Model\Quote\Item::class, true)]);
         $newQuote->method('getCustomerId')->willReturn(42);
+        $newQuote->method('getCustomerEmail')->willReturn('jan@example.com');
+        $newQuote->method('getStoreId')->willReturn(1);
         $newQuote->expects($this->once())->method('setReservedOrderId')->with('000000001-1')->willReturnSelf();
         $this->quoteRecreate->method('duplicate')->with($order)->willReturn($newQuote);
 
@@ -628,11 +660,13 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
             }
         );
         $quoteCollection->method('getIterator')->willReturn(new \ArrayIterator([$earlierQuote]));
+        $cartFilters = new \ArrayObject();
+        $cartCollection = $this->getEarlierCarts($cartFilters);
         $quoteCollectionFactory = $this->getFakeMock(
             \Magento\Quote\Model\ResourceModel\Quote\CollectionFactory::class,
             true
         );
-        $quoteCollectionFactory->method('create')->willReturn($quoteCollection);
+        $quoteCollectionFactory->method('create')->willReturnOnConsecutiveCalls($cartCollection, $quoteCollection);
 
         $cartRepository = $this->createMock(\Magento\Quote\Api\CartRepositoryInterface::class);
         $savedQuotes = [];
@@ -644,7 +678,7 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
 
         // What was paid under the number from the earlier cart continues with the restored cart
         $groupTransaction = $this->createMock(\Buckaroo\Magento2\Helper\PaymentGroupTransaction::class);
-        $groupTransaction->expects($this->once())->method('moveToCart')->with('000000001-1', 999);
+        $groupTransaction->expects($this->once())->method('moveToCart')->with('000000001-1', [998], 999);
 
         $instance = $this->getInstance([
             'secondChanceCollectionFactory' => $collectionFactory,
@@ -670,6 +704,7 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
             $filters
         );
         $this->assertSame([$newQuote, $earlierQuote], $savedQuotes);
+        $this->assertOnlyCartsOfTheShopperAreRead($cartFilters);
     }
 
     public function testGetSecondChanceByTokenRefusesAPaidOrder()

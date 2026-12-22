@@ -59,12 +59,12 @@ class QuotePlugin
     {
         $reservedOrderId = $subject->getReservedOrderId();
 
-        if (!$this->hasNumberOfAnotherCart($subject)) {
-            // Preserve group transaction order IDs
-            if ($this->groupTransaction->isGroupTransaction($reservedOrderId, (int)$subject->getId())) {
-                return $subject;
-            }
+        // Preserve group transaction order IDs. Checked first: a cart never loses a number it paid under
+        if ($this->groupTransaction->isGroupTransaction($reservedOrderId, (int)$subject->getId())) {
+            return $subject;
+        }
 
+        if (!$this->hasNumberOfAnotherCart($subject)) {
             // Preserve second chance order IDs (contain hyphen suffix like "000000230-1")
             // These are set when customer clicks second chance email link
             if ($reservedOrderId && strpos($reservedOrderId, '-') !== false) {

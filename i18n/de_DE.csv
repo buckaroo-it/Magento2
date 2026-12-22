@@ -637,6 +637,7 @@
 "This payment method is not available.","Diese Zahlungsart ist nicht verfügbar."
 "Too many attempts. Please try again later.","Zu viele Versuche. Bitte versuchen Sie es später erneut."
 "The payment service could not be reached. Please try again in a moment.","Der Zahlungsdienst ist nicht erreichbar. Bitte versuchen Sie es gleich noch einmal."
+"The order number could not be reserved. Please try again.","Die Bestellnummer konnte nicht reserviert werden. Bitte versuchen Sie es erneut."
 "You paid successfully.","Sie haben erfolgreich bezahlt."
 "Your vouchers do not cover the order total yet. Apply a voucher for the remaining amount or choose another payment method.","Ihre Gutscheine decken den Bestellbetrag noch nicht. Lösen Sie einen Gutschein für den Restbetrag ein oder wählen Sie eine andere Zahlungsart."
 "Your vouchers cover the full order amount. Place your order to finish.","Ihre Gutscheine decken den gesamten Bestellbetrag. Geben Sie Ihre Bestellung auf, um abzuschließen."

@@ -566,16 +566,19 @@ class PaymentGroupTransaction extends AbstractHelper
     }
 
     /**
-     * Hand the part-payments under a reserved order number to the cart that continues the order
+     * Hand the part-payments of earlier carts to the cart that continues the order
      *
      * @param string $orderId
+     * @param int[]  $fromQuoteIds
      * @param int    $quoteId
      *
      * @return void
      */
-    public function moveToCart(string $orderId, int $quoteId): void
+    public function moveToCart(string $orderId, array $fromQuoteIds, int $quoteId): void
     {
-        $this->resourceModel->updateQuoteId($orderId, $quoteId);
+        if ($fromQuoteIds !== []) {
+            $this->resourceModel->updateQuoteId($orderId, $fromQuoteIds, $quoteId);
+        }
     }
 
     /**
