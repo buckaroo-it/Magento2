@@ -25,7 +25,8 @@ use Magento\Quote\Model\ResourceModel\Quote as QuoteResource;
  * Keeps a reserved order number with part-payments on the cart it was reserved for
  *
  * Part-payments (giftcards, vouchers) are stored under the reserved order number of the cart. A cart
- * therefore keeps the number it had when it is saved with a number that already has part-payments.
+ * therefore keeps the number it had when it is saved with a number that already has part-payments. A cart
+ * that had no number gets a new one.
  */
 class KeepReservedOrderId implements ObserverInterface
 {
@@ -43,6 +44,11 @@ class KeepReservedOrderId implements ObserverInterface
      * @var BuckarooLoggerInterface
      */
     private BuckarooLoggerInterface $logger;
+
+    /**
+     * How often a new number is taken before the cart is left without one
+     */
+    private const NEW_NUMBER_ATTEMPTS = 5;
 
     /**
      * @param PaymentGroupTransaction $groupTransaction
@@ -78,12 +84,12 @@ class KeepReservedOrderId implements ObserverInterface
             return;
         }
 
-        $storedOrderId = $this->getStoredReservedOrderId($quote);
-        if ($storedOrderId === $reservedOrderId
-            || count($this->groupTransaction->getAllGroupTransactionItems($reservedOrderId)) === 0
-        ) {
+        $storedOrderId = $this->getStoredReservedOrderId($quote, $reservedOrderId);
+        if ($storedOrderId === $reservedOrderId || !$this->hasPartPayments($reservedOrderId)) {
             return;
         }
+
+        $keptOrderId = $storedOrderId !== '' ? $storedOrderId : $this->getNewReservedOrderId($quote);
 
         $this->logger->addWarning(sprintf(
             '[QUOTE] | [Observer] | [%s:%s] - Reserved order number kept | quote: %s | requested: %s | kept: %s',
@@ -91,24 +97,59 @@ class KeepReservedOrderId implements ObserverInterface
             __LINE__,
             (string)$quote->getId(),
             $reservedOrderId,
-            $storedOrderId
+            (string)$keptOrderId
         ));
 
-        $quote->setReservedOrderId($storedOrderId !== '' ? $storedOrderId : null);
+        $quote->setReservedOrderId($keptOrderId);
+    }
+
+    /**
+     * Whether part-payments are stored under the reserved order number
+     *
+     * @param string $reservedOrderId
+     *
+     * @return bool
+     */
+    private function hasPartPayments(string $reservedOrderId): bool
+    {
+        return count($this->groupTransaction->getAllGroupTransactionItems($reservedOrderId)) > 0;
+    }
+
+    /**
+     * A new reserved order number without part-payments, so the cart is not left without a number
+     *
+     * @param Quote $quote
+     *
+     * @return string|null
+     */
+    private function getNewReservedOrderId(Quote $quote): ?string
+    {
+        for ($attempt = 0; $attempt < self::NEW_NUMBER_ATTEMPTS; $attempt++) {
+            $newOrderId = (string)$this->quoteResource->getReservedOrderId($quote);
+            if ($newOrderId !== '' && !$this->hasPartPayments($newOrderId)) {
+                return $newOrderId;
+            }
+        }
+
+        return null;
     }
 
     /**
      * The reserved order number the cart has in the database
      *
-     * @param Quote $quote
+     * The number the cart was loaded with is only trusted when it is the same: it is not refreshed
+     * when the cart is saved, so after an earlier save in this request the database is read.
+     *
+     * @param Quote  $quote
+     * @param string $reservedOrderId
      *
      * @return string
      */
-    private function getStoredReservedOrderId(Quote $quote): string
+    private function getStoredReservedOrderId(Quote $quote, string $reservedOrderId): string
     {
         $original = $quote->getOrigData();
-        if (is_array($original) && array_key_exists('reserved_order_id', $original)) {
-            return (string)$original['reserved_order_id'];
+        if (is_array($original) && (string)($original['reserved_order_id'] ?? '') === $reservedOrderId) {
+            return $reservedOrderId;
         }
 
         if (!$quote->getId()) {

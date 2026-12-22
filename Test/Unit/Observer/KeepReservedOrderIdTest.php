@@ -71,6 +71,7 @@ class KeepReservedOrderIdTest extends TestCase
             ->method('getAllGroupTransactionItems')
             ->with('300000002')
             ->willReturn([]);
+        $this->storedNumber(5, '');
         $this->logger->expects($this->never())->method('addWarning');
         $quote = $this->quote(5, '300000002', ['reserved_order_id' => null]);
         $quote->expects($this->never())->method('setReservedOrderId');
@@ -78,10 +79,22 @@ class KeepReservedOrderIdTest extends TestCase
         $this->observe($quote);
     }
 
-    public function testLoadedCartKeepsItsNumberWhenTheNewOneHasPartPayments(): void
+    public function testCartKeepsTheNumberItGotEarlierInTheSameRequest(): void
     {
-        $this->groupTransaction->method('getAllGroupTransactionItems')->with('300000002')->willReturn([['amount' => 25]]);
-        $this->quoteResource->expects($this->never())->method('getConnection');
+        $this->groupTransaction->expects($this->never())->method('getAllGroupTransactionItems');
+        $this->storedNumber(5, '300000002');
+        $this->logger->expects($this->never())->method('addWarning');
+        $quote = $this->quote(5, '300000002', ['reserved_order_id' => null]);
+        $quote->expects($this->never())->method('setReservedOrderId');
+
+        $this->observe($quote);
+    }
+
+    public function testCartKeepsItsStoredNumberWhenTheNewOneHasPartPayments(): void
+    {
+        $this->partPayments(['300000002']);
+        $this->storedNumber(5, '300000001');
+        $this->quoteResource->expects($this->never())->method('getReservedOrderId');
         $this->logger->expects($this->once())
             ->method('addWarning')
             ->with($this->stringEndsWith('Reserved order number kept | quote: 5 | requested: 300000002 | kept: 300000001'));
@@ -91,18 +104,9 @@ class KeepReservedOrderIdTest extends TestCase
         $this->observe($quote);
     }
 
-    public function testLoadedCartWithoutNumberGetsNoneWhenTheNewOneHasPartPayments(): void
-    {
-        $this->groupTransaction->method('getAllGroupTransactionItems')->willReturn([['amount' => 25]]);
-        $quote = $this->quote(5, '300000002', ['reserved_order_id' => null]);
-        $quote->expects($this->once())->method('setReservedOrderId')->with(null);
-
-        $this->observe($quote);
-    }
-
     public function testCartThatWasNotLoadedIsComparedWithItsStoredNumber(): void
     {
-        $this->groupTransaction->method('getAllGroupTransactionItems')->with('300000002')->willReturn([['amount' => 25]]);
+        $this->partPayments(['300000002']);
         $this->storedNumber(5, '300000001');
         $quote = $this->quote(5, '300000002', null);
         $quote->expects($this->once())->method('setReservedOrderId')->with('300000001');
@@ -120,12 +124,67 @@ class KeepReservedOrderIdTest extends TestCase
         $this->observe($quote);
     }
 
-    public function testNewCartCannotStartWithANumberThatHasPartPayments(): void
+    public function testCartWithoutStoredNumberGetsANewOne(): void
+    {
+        $this->partPayments(['300000002']);
+        $this->storedNumber(5, '');
+        $this->quoteResource->expects($this->once())->method('getReservedOrderId')->willReturn('300000009');
+        $this->logger->expects($this->once())
+            ->method('addWarning')
+            ->with($this->stringEndsWith('| requested: 300000002 | kept: 300000009'));
+        $quote = $this->quote(5, '300000002', ['reserved_order_id' => null]);
+        $quote->expects($this->once())->method('setReservedOrderId')->with('300000009');
+
+        $this->observe($quote);
+    }
+
+    public function testNewCartGetsANewNumberWithoutReadingTheDatabase(): void
+    {
+        $this->partPayments(['300000002']);
+        $this->quoteResource->expects($this->never())->method('getConnection');
+        $this->quoteResource->method('getReservedOrderId')->willReturn('300000009');
+        $quote = $this->quote(null, '300000002', null);
+        $quote->expects($this->once())->method('setReservedOrderId')->with('300000009');
+
+        $this->observe($quote);
+    }
+
+    public function testNewNumberWithPartPaymentsIsSkipped(): void
+    {
+        $this->partPayments(['300000002', '300000009']);
+        $this->storedNumber(5, '');
+        $this->quoteResource->expects($this->exactly(2))
+            ->method('getReservedOrderId')
+            ->willReturnOnConsecutiveCalls('300000009', '300000010');
+        $quote = $this->quote(5, '300000002', null);
+        $quote->expects($this->once())->method('setReservedOrderId')->with('300000010');
+
+        $this->observe($quote);
+    }
+
+    public function testCartIsLeftWithoutNumberWhenNoNewOneIsFree(): void
     {
         $this->groupTransaction->method('getAllGroupTransactionItems')->willReturn([['amount' => 25]]);
-        $this->quoteResource->expects($this->never())->method('getConnection');
-        $quote = $this->quote(null, '300000002', null);
+        $this->storedNumber(5, '');
+        $this->quoteResource->expects($this->exactly(5))->method('getReservedOrderId')->willReturn('300000009');
+        $this->logger->expects($this->once())
+            ->method('addWarning')
+            ->with($this->stringEndsWith('| requested: 300000002 | kept: '));
+        $quote = $this->quote(5, '300000002', null);
         $quote->expects($this->once())->method('setReservedOrderId')->with(null);
+
+        $this->observe($quote);
+    }
+
+    public function testEmptyNewNumberIsNotUsed(): void
+    {
+        $this->partPayments(['300000002']);
+        $this->storedNumber(5, '');
+        $this->quoteResource->expects($this->exactly(2))
+            ->method('getReservedOrderId')
+            ->willReturnOnConsecutiveCalls('', '300000010');
+        $quote = $this->quote(5, '300000002', null);
+        $quote->expects($this->once())->method('setReservedOrderId')->with('300000010');
 
         $this->observe($quote);
     }
@@ -166,6 +225,16 @@ class KeepReservedOrderIdTest extends TestCase
         $quote->method('getOrigData')->willReturn($original);
 
         return $quote;
+    }
+
+    /**
+     * @param string[] $reservedOrderIds Numbers that have part-payments
+     */
+    private function partPayments(array $reservedOrderIds): void
+    {
+        $this->groupTransaction->method('getAllGroupTransactionItems')->willReturnCallback(
+            static fn (string $orderId): array => in_array($orderId, $reservedOrderIds, true) ? [['amount' => 25]] : []
+        );
     }
 
     private function storedNumber(int $quoteId, string $reservedOrderId): void
