@@ -214,15 +214,8 @@ class OrderRequestServiceTest extends TestCase
     public function testKlarnaPushFallsBackToItsDataRequestKey(array $klarnaField): void
     {
         $klarnaOrder = $this->orderWithId(4);
-        $loaded = [];
         $this->order->method('getId')->willReturn(null);
-        $this->transaction->expects($this->exactly(2))->method('load')->willReturnCallback(
-            function (string $key, string $field) use (&$loaded) {
-                $loaded[] = [$key, $field];
-                return $this->transaction;
-            }
-        );
-        $this->transaction->method('getOrder')->willReturnOnConsecutiveCalls($this->orderWithId(null), $klarnaOrder);
+        $loaded = $this->transactionThatKeepsItsOrder(['DR-1' => $klarnaOrder]);
         $this->klarnaKpOrderService->expects($this->never())->method('getOrderByReservationNumber');
         $this->klarnaMorOrderService->expects($this->never())->method('getOrderByDataRequestKey');
 
@@ -231,7 +224,47 @@ class OrderRequestServiceTest extends TestCase
         );
 
         $this->assertSame($klarnaOrder, $result);
-        $this->assertSame([['TRX-1', 'txn_id'], ['DR-1', 'txn_id']], $loaded);
+        $this->assertSame(['TRX-1', 'DR-1'], $loaded->getArrayCopy());
+    }
+
+    /**
+     * A transaction model that, like the real one, keeps the order of its first lookup until it is resolved again
+     *
+     * @param array<string, Order> $ordersByKey
+     *
+     * @return \ArrayObject The keys that were loaded
+     */
+    private function transactionThatKeepsItsOrder(array $ordersByKey): \ArrayObject
+    {
+        $loaded = new \ArrayObject();
+        $kept = null;
+        $resolve = static function () use ($loaded, $ordersByKey) {
+            $keys = $loaded->getArrayCopy();
+            return $ordersByKey[end($keys)] ?? false;
+        };
+        $this->transaction->method('load')->willReturnCallback(
+            function (string $key, string $field) use ($loaded) {
+                $this->assertSame('txn_id', $field);
+                $loaded->append($key);
+                return $this->transaction;
+            }
+        );
+        $this->transaction->method('setOrder')->willReturnCallback(
+            function () use (&$kept, $resolve) {
+                $kept = $resolve();
+                return $this->transaction;
+            }
+        );
+        $this->transaction->method('getOrder')->willReturnCallback(
+            static function () use (&$kept, $resolve) {
+                if ($kept === null) {
+                    $kept = $resolve();
+                }
+                return $kept;
+            }
+        );
+
+        return $loaded;
     }
 
     public static function klarnaPushProvider(): array
@@ -239,6 +272,7 @@ class OrderRequestServiceTest extends TestCase
         return [
             'primary service'    => [['brq_primary_service' => 'klarna']],
             'transaction method' => [['brq_transaction_method' => 'KlarnaKp']],
+            'payment method'     => [['brq_payment_method' => 'klarna']],
         ];
     }
 

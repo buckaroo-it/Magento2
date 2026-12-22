@@ -227,8 +227,10 @@ class OrderRequestService
         $order = $this->transaction->getOrder();
 
         if ((!$order || !$order->getId()) && $this->hasOtherKlarnaDataRequestKey($pushRequest, $trxId)) {
-            // A Klarna payment can be stored under its data request key.
+            // A Klarna payment can be stored under its data request key. The transaction keeps the
+            // order of the first lookup, so it is resolved again for the second one.
             $this->transaction->load($pushRequest->getDatarequest(), 'txn_id');
+            $this->transaction->setOrder();
             $order = $this->transaction->getOrder();
         }
 
@@ -250,7 +252,12 @@ class OrderRequestService
             return false;
         }
 
-        foreach ([$pushRequest->getPrimaryService(), $pushRequest->getTransactionMethod()] as $service) {
+        $services = [
+            $pushRequest->getPrimaryService(),
+            $pushRequest->getTransactionMethod(),
+            $pushRequest->getPaymentMethod(),
+        ];
+        foreach ($services as $service) {
             if (is_string($service) && stripos($service, 'klarna') === 0) {
                 return true;
             }
