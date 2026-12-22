@@ -170,13 +170,43 @@ class OrderRequestServiceTest extends TestCase
         $this->assertSame($trxOrder, $this->service->order);
     }
 
-    public function testDataRequestKeyOverridesTransactionsKey(): void
+    public function testTransactionsKeyIsUsedWhenThePushAlsoHasADataRequestKey(): void
     {
+        $trxOrder = $this->orderWithId(3);
+        $this->order->method('getId')->willReturn(null);
+        $this->transaction->expects($this->once())->method('load')->with('TRX-1', 'txn_id');
+        $this->transaction->method('getOrder')->willReturn($trxOrder);
+
+        $result = $this->service->getOrderByRequest(
+            $this->push(['brq_transactions' => 'TRX-1', 'brq_datarequest' => 'DR-1'])
+        );
+
+        $this->assertSame($trxOrder, $result);
+    }
+
+    public function testDataRequestKeyIsUsedWhenThePushHasNoTransactionsKey(): void
+    {
+        $trxOrder = $this->orderWithId(3);
         $this->order->method('getId')->willReturn(null);
         $this->transaction->expects($this->once())->method('load')->with('DR-1', 'txn_id');
-        $this->transaction->method('getOrder')->willReturn($this->orderWithId(3));
+        $this->transaction->method('getOrder')->willReturn($trxOrder);
 
-        $this->service->getOrderByRequest($this->push(['brq_transactions' => 'TRX-1', 'brq_datarequest' => 'DR-1']));
+        $result = $this->service->getOrderByRequest($this->push(['brq_datarequest' => 'DR-1']));
+
+        $this->assertSame($trxOrder, $result);
+    }
+
+    public function testOrderNumberIsReadAsItWasSigned(): void
+    {
+        $this->order->method('getId')->willReturnOnConsecutiveCalls(null, 7);
+        $this->order->expects($this->once())->method('loadByIncrementId')->with('300001154');
+        $this->transaction->expects($this->never())->method('load');
+
+        $this->service->getOrderByRequest($this->push([
+            'brq_ordernumber'  => '30000115&#52;',
+            'brq_transactions' => 'TRX-1',
+            'brq_datarequest'  => 'DR-1',
+        ]));
     }
 
     public function testRefundTransactionKeyOverridesOtherKeys(): void

@@ -43,6 +43,8 @@ class PushRequestIsTestTest extends \Buckaroo\Magento2\Test\BaseTest
             'true'          => [['brq_test' => 'true'], true],
             'one'           => [['brq_test' => '1'], true],
             'upper case'    => [['BRQ_TEST' => 'True'], true],
+            'encoded true'  => [['brq_test' => 'tru&#101;'], true],
+            'encoded one'   => [['brq_test' => '&#49;'], true],
             'false'         => [['brq_test' => 'false'], false],
             'zero'          => [['brq_test' => '0'], false],
             'empty'         => [['brq_test' => ''], false],

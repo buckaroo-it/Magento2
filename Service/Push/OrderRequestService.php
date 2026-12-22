@@ -306,7 +306,8 @@ class OrderRequestService
             $trxId = $pushRequest->getTransactions();
         }
 
-        if (!empty($pushRequest->getDatarequest())) {
+        // A data request key identifies the order only when the push names no transaction.
+        if ($trxId === '' && !empty($pushRequest->getDatarequest())) {
             $trxId = $pushRequest->getDatarequest();
         }
 
