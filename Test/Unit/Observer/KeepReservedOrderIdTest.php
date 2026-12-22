@@ -24,6 +24,7 @@ use Magento\Framework\Event;
 use Magento\Framework\Event\Observer;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\ResourceModel\Quote as QuoteResource;
+use Magento\Sales\Model\ResourceModel\Order as OrderResource;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -35,6 +36,9 @@ class KeepReservedOrderIdTest extends TestCase
     /** @var QuoteResource&MockObject */
     private $quoteResource;
 
+    /** @var OrderResource&MockObject */
+    private $orderResource;
+
     /** @var BuckarooLoggerInterface&MockObject */
     private $logger;
 
@@ -42,6 +46,7 @@ class KeepReservedOrderIdTest extends TestCase
     {
         $this->groupTransaction = $this->createMock(PaymentGroupTransaction::class);
         $this->quoteResource = $this->createMock(QuoteResource::class);
+        $this->orderResource = $this->createMock(OrderResource::class);
         $this->logger = $this->createMock(BuckarooLoggerInterface::class);
     }
 
@@ -92,6 +97,7 @@ class KeepReservedOrderIdTest extends TestCase
 
     public function testCartKeepsItsStoredNumberWhenTheNewOneHasPartPayments(): void
     {
+        $this->noOwnOrder();
         $this->partPayments(['300000002']);
         $this->storedNumber(5, '300000001');
         $this->quoteResource->expects($this->never())->method('getReservedOrderId');
@@ -106,6 +112,7 @@ class KeepReservedOrderIdTest extends TestCase
 
     public function testCartThatWasNotLoadedIsComparedWithItsStoredNumber(): void
     {
+        $this->noOwnOrder();
         $this->partPayments(['300000002']);
         $this->storedNumber(5, '300000001');
         $quote = $this->quote(5, '300000002', null);
@@ -126,6 +133,7 @@ class KeepReservedOrderIdTest extends TestCase
 
     public function testCartWithoutStoredNumberGetsANewOne(): void
     {
+        $this->noOwnOrder();
         $this->partPayments(['300000002']);
         $this->storedNumber(5, '');
         $this->quoteResource->expects($this->once())->method('getReservedOrderId')->willReturn('300000009');
@@ -151,6 +159,7 @@ class KeepReservedOrderIdTest extends TestCase
 
     public function testNewNumberWithPartPaymentsIsSkipped(): void
     {
+        $this->noOwnOrder();
         $this->partPayments(['300000002', '300000009']);
         $this->storedNumber(5, '');
         $this->quoteResource->expects($this->exactly(2))
@@ -164,6 +173,7 @@ class KeepReservedOrderIdTest extends TestCase
 
     public function testCartIsLeftWithoutNumberWhenNoNewOneIsFree(): void
     {
+        $this->noOwnOrder();
         $this->groupTransaction->method('getAllGroupTransactionItems')->willReturn([['amount' => 25]]);
         $this->storedNumber(5, '');
         $this->quoteResource->expects($this->exactly(5))->method('getReservedOrderId')->willReturn('300000009');
@@ -178,6 +188,7 @@ class KeepReservedOrderIdTest extends TestCase
 
     public function testEmptyNewNumberIsNotUsed(): void
     {
+        $this->noOwnOrder();
         $this->partPayments(['300000002']);
         $this->storedNumber(5, '');
         $this->quoteResource->expects($this->exactly(2))
@@ -189,17 +200,62 @@ class KeepReservedOrderIdTest extends TestCase
         $this->observe($quote);
     }
 
+    public function testCartKeepsTheNumberOfTheOrderThatWasPlacedFromIt(): void
+    {
+        $this->partPayments(['300000002']);
+        $this->storedNumber(5, '');
+        $this->ownOrder(5, '300000002', '77');
+        $this->quoteResource->expects($this->never())->method('getReservedOrderId');
+        $this->logger->expects($this->never())->method('addWarning');
+        $quote = $this->quote(5, '300000002', null);
+        $quote->expects($this->never())->method('setReservedOrderId');
+
+        $this->observe($quote);
+    }
+
+    public function testNumberOfAnOrderOfAnotherCartIsNotKept(): void
+    {
+        $this->partPayments(['300000002']);
+        $this->storedNumber(5, '300000001');
+        $this->ownOrder(5, '300000002', false);
+        $quote = $this->quote(5, '300000002', null);
+        $quote->expects($this->once())->method('setReservedOrderId')->with('300000001');
+
+        $this->observe($quote);
+    }
+
+    public function testNewCartIsNotComparedWithAnOrder(): void
+    {
+        $this->partPayments(['300000002']);
+        $this->orderResource->expects($this->never())->method('getConnection');
+        $this->quoteResource->method('getReservedOrderId')->willReturn('300000009');
+        $quote = $this->quote(null, '300000002', null);
+        $quote->expects($this->once())->method('setReservedOrderId')->with('300000009');
+
+        $this->observe($quote);
+    }
+
     public function testOtherEventObjectsAreIgnored(): void
     {
         $this->groupTransaction->expects($this->never())->method('getAllGroupTransactionItems');
 
-        (new KeepReservedOrderId($this->groupTransaction, $this->quoteResource, $this->logger))
+        (new KeepReservedOrderId(
+            $this->groupTransaction,
+            $this->quoteResource,
+            $this->orderResource,
+            $this->logger
+        ))
             ->execute($this->observer(new DataObject()));
     }
 
     private function observe(Quote $quote): void
     {
-        (new KeepReservedOrderId($this->groupTransaction, $this->quoteResource, $this->logger))
+        (new KeepReservedOrderId(
+            $this->groupTransaction,
+            $this->quoteResource,
+            $this->orderResource,
+            $this->logger
+        ))
             ->execute($this->observer($quote));
     }
 
@@ -235,6 +291,46 @@ class KeepReservedOrderIdTest extends TestCase
         $this->groupTransaction->method('getAllGroupTransactionItems')->willReturnCallback(
             static fn (string $orderId): array => in_array($orderId, $reservedOrderIds, true) ? [['amount' => 25]] : []
         );
+    }
+
+    private function noOwnOrder(): void
+    {
+        $select = $this->createMock(Select::class);
+        $select->method('from')->willReturnSelf();
+        $select->method('where')->willReturnSelf();
+        $select->method('limit')->willReturnSelf();
+        $connection = $this->createMock(AdapterInterface::class);
+        $connection->method('select')->willReturn($select);
+        $connection->method('fetchOne')->willReturn(false);
+        $this->orderResource->method('getConnection')->willReturn($connection);
+        $this->orderResource->method('getMainTable')->willReturn('sales_order');
+    }
+
+    /**
+     * @param string|false $orderId The order of the cart that has the number, or false when there is none
+     */
+    private function ownOrder(int $quoteId, string $reservedOrderId, $orderId): void
+    {
+        $conditions = [];
+        $select = $this->createMock(Select::class);
+        $select->expects($this->once())->method('from')->with('sales_order', ['entity_id'])->willReturnSelf();
+        $select->method('where')->willReturnCallback(
+            function (string $condition, $value) use (&$conditions, $select) {
+                $conditions[$condition] = $value;
+                return $select;
+            }
+        );
+        $select->expects($this->once())->method('limit')->with(1)->willReturnSelf();
+        $connection = $this->createMock(AdapterInterface::class);
+        $connection->method('select')->willReturn($select);
+        $connection->expects($this->once())->method('fetchOne')->with($select)->willReturnCallback(
+            function () use (&$conditions, $quoteId, $reservedOrderId, $orderId) {
+                $this->assertSame(['increment_id = ?' => $reservedOrderId, 'quote_id = ?' => $quoteId], $conditions);
+                return $orderId;
+            }
+        );
+        $this->orderResource->method('getConnection')->willReturn($connection);
+        $this->orderResource->method('getMainTable')->willReturn('sales_order');
     }
 
     private function storedNumber(int $quoteId, string $reservedOrderId): void

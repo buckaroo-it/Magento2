@@ -75,10 +75,6 @@
         <observer name="buckaroo_gateway_data_assign" instance="Buckaroo\Magento2\Observer\DataAssignObserver" />
     </event>
 
-    <event name="sales_quote_save_before">
-        <observer name="buckaroo_keep_reserved_order_id" instance="Buckaroo\Magento2\Observer\KeepReservedOrderId"/>
-    </event>
-
     <event name="sales_quote_merge_before">
         <observer name="prevent_merge_quote" instance="Buckaroo\Magento2\Observer\PreventMergeQuoteObserver"/>
     </event>

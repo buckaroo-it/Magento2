@@ -20,6 +20,7 @@ use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\ResourceModel\Quote as QuoteResource;
+use Magento\Sales\Model\ResourceModel\Order as OrderResource;
 
 /**
  * Keeps a reserved order number with part-payments on the cart it was reserved for
@@ -27,6 +28,8 @@ use Magento\Quote\Model\ResourceModel\Quote as QuoteResource;
  * Part-payments (giftcards, vouchers) are stored under the reserved order number of the cart. A cart
  * therefore keeps the number it had when it is saved with a number that already has part-payments. A cart
  * that had no number gets a new one.
+ *
+ * Registered for web API requests, where a cart can be saved with values from the request.
  */
 class KeepReservedOrderId implements ObserverInterface
 {
@@ -41,6 +44,11 @@ class KeepReservedOrderId implements ObserverInterface
     private QuoteResource $quoteResource;
 
     /**
+     * @var OrderResource
+     */
+    private OrderResource $orderResource;
+
+    /**
      * @var BuckarooLoggerInterface
      */
     private BuckarooLoggerInterface $logger;
@@ -53,15 +61,18 @@ class KeepReservedOrderId implements ObserverInterface
     /**
      * @param PaymentGroupTransaction $groupTransaction
      * @param QuoteResource           $quoteResource
+     * @param OrderResource           $orderResource
      * @param BuckarooLoggerInterface $logger
      */
     public function __construct(
         PaymentGroupTransaction $groupTransaction,
         QuoteResource $quoteResource,
+        OrderResource $orderResource,
         BuckarooLoggerInterface $logger
     ) {
         $this->groupTransaction = $groupTransaction;
         $this->quoteResource = $quoteResource;
+        $this->orderResource = $orderResource;
         $this->logger = $logger;
     }
 
@@ -85,7 +96,10 @@ class KeepReservedOrderId implements ObserverInterface
         }
 
         $storedOrderId = $this->getStoredReservedOrderId($quote, $reservedOrderId);
-        if ($storedOrderId === $reservedOrderId || !$this->hasPartPayments($reservedOrderId)) {
+        if ($storedOrderId === $reservedOrderId
+            || !$this->hasPartPayments($reservedOrderId)
+            || $this->isNumberOfOwnOrder($quote, $reservedOrderId)
+        ) {
             return;
         }
 
@@ -113,6 +127,30 @@ class KeepReservedOrderId implements ObserverInterface
     private function hasPartPayments(string $reservedOrderId): bool
     {
         return count($this->groupTransaction->getAllGroupTransactionItems($reservedOrderId)) > 0;
+    }
+
+    /**
+     * Whether the order placed from this cart has the reserved order number
+     *
+     * @param Quote  $quote
+     * @param string $reservedOrderId
+     *
+     * @return bool
+     */
+    private function isNumberOfOwnOrder(Quote $quote, string $reservedOrderId): bool
+    {
+        if (!$quote->getId()) {
+            return false;
+        }
+
+        $connection = $this->orderResource->getConnection();
+        $select = $connection->select()
+            ->from($this->orderResource->getMainTable(), ['entity_id'])
+            ->where('increment_id = ?', $reservedOrderId)
+            ->where('quote_id = ?', (int)$quote->getId())
+            ->limit(1);
+
+        return (bool)$connection->fetchOne($select);
     }
 
     /**
