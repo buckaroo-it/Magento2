@@ -52,6 +52,17 @@ class UseStoredReservedOrderIdTest extends TestCase
         $this->assertSame('300000001', $other->getData('reserved_order_id'));
     }
 
+    public function testPluginIsRegisteredForWebApiInput(): void
+    {
+        $plugins = simplexml_load_file(dirname(__DIR__, 4) . '/etc/di.xml')->xpath(sprintf(
+            '/config/type[@name="%s"]/plugin[@type="%s"]',
+            ServiceInputProcessor::class,
+            UseStoredReservedOrderId::class
+        ));
+
+        $this->assertCount(1, $plugins);
+    }
+
     /**
      * @param mixed $value
      *
