@@ -127,6 +127,8 @@ class PushStatusConfirmation
     /**
      * Whether Buckaroo confirms any of the transactions the push names
      *
+     * A push that names several transactions continues with the confirmed one as its transaction key.
+     *
      * @param OrderInterface       $order
      * @param PushRequestInterface $request
      * @param string[]             $transactionKeys
@@ -156,6 +158,11 @@ class PushStatusConfirmation
 
             $mismatch = $this->mismatch($status, $request);
             if ($mismatch === null) {
+                // The push is processed with the one transaction key that was confirmed.
+                if (count($transactionKeys) > 1) {
+                    $request->setTransactions($transactionKey);
+                }
+
                 return true;
             }
             $mismatches[] = $transactionKey . ': ' . $mismatch;

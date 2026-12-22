@@ -90,9 +90,10 @@ class PushStatusConfirmationTest extends TestCase
             ->with('giftcards', 1, self::KEY, true)
             ->willReturn($this->buckarooStatus(190, '300001011', '40.05', 'EUR'));
 
-        $this->assertTrue($this->confirms($this->formPush([
-            'brq_transactions' => self::INVITATION_KEY . ', ' . self::KEY . ',',
-        ])));
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ', ' . self::KEY . ',']);
+
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(self::KEY, $push->getTransactions());
     }
 
     public function testConfirmsPushThatNamesSeveralTransactionsByAnEarlierOne(): void
@@ -103,10 +104,30 @@ class PushStatusConfirmationTest extends TestCase
                 ['giftcards', 1, self::KEY, true, $this->buckarooStatus(890, '300001011', '40.05', 'EUR')],
                 ['giftcards', 1, self::INVITATION_KEY, true, $this->buckarooStatus(190, '300001011', '40.05', 'EUR')],
             ]);
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]);
 
-        $this->assertTrue($this->confirms($this->formPush([
-            'brq_transactions' => self::INVITATION_KEY . ',' . self::KEY,
-        ])));
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(self::INVITATION_KEY, $push->getTransactions());
+    }
+
+    public function testPushWithOneTransactionKeepsItsKeyAsReceived(): void
+    {
+        $this->adapter->method('getTransactionStatus')
+            ->willReturn($this->buckarooStatus(190, '300001011', '40.05', 'EUR'));
+        $push = $this->formPush(['brq_transactions' => ' ' . self::KEY]);
+
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(' ' . self::KEY, $push->getTransactions());
+    }
+
+    public function testRefusedPushKeepsItsTransactionKeys(): void
+    {
+        $this->adapter->method('getTransactionStatus')
+            ->willReturn($this->buckarooStatus(890, '300001011', '40.05', 'EUR'));
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]);
+
+        $this->assertFalse($this->confirms($push));
+        $this->assertSame(self::INVITATION_KEY . ',' . self::KEY, $push->getTransactions());
     }
 
     public function testRejectsPushThatNamesSeveralTransactionsWhenNoneMatches(): void
