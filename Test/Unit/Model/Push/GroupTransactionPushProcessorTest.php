@@ -172,7 +172,7 @@ class GroupTransactionPushProcessorTest extends TestCase
         $missing = $this->createOrder(null, Order::STATE_NEW);
         $missing->method('loadByIncrementId')->willReturnSelf();
         $this->orderRequestService->method('getOrderByRequest')->willReturn($missing);
-        $this->groupTransaction->method('getCartOfPartPayments')->with('300000123')->willReturn(17);
+        $this->groupTransaction->method('getCartOfPartPayments')->with('300000123', 'GROUP_KEY')->willReturn(17);
 
         $quote = $this->createMock(QuoteStub::class);
         $quote->method('isEmpty')->willReturn(false);

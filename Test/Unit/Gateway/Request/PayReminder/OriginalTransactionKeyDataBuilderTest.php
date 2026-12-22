@@ -58,9 +58,10 @@ class OriginalTransactionKeyDataBuilderTest extends AbstractDataBuilderTest
 
         $this->orderMock->method('getIncrementId')
             ->willReturn($incrementId);
+        $this->orderMock->method('getQuoteId')->willReturn('7');
 
         $this->payReminderServiceMock->method('getServiceAction')
-            ->with($incrementId)
+            ->with($incrementId, 'pay', 'payRemainder', 7)
             ->willReturn($serviceAction);
 
         if ($expectedResult !== []) {

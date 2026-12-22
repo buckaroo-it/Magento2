@@ -1228,6 +1228,39 @@ class DefaultProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->invoke('setOrderStatusMessage', $instance);
     }
 
+    #[DataProvider('cartOfOrderProvider')]
+    public function testAPartPaymentFromAPushIsStoredWithTheCartOfTheOrder($orderQuoteId, ?int $stored): void
+    {
+        $order = $this->createMock(Order::class);
+        $order->method('getQuoteId')->willReturn($orderQuoteId);
+        $pushRequest = $this->createMock(\Buckaroo\Magento2\Test\Unit\Stubs\PushRequestInterfaceStub::class);
+        foreach ([
+            'getInvoiceNumber'                    => '300000123',
+            'getTransactions'                     => 'PART_KEY',
+            'getTransactionMethod'                => 'ideal',
+            'getCurrency'                         => 'EUR',
+            'getAmount'                           => '10.00',
+            'getStatusCode'                       => '190',
+            'getRelatedtransactionPartialpayment' => 'GROUP_KEY',
+        ] as $method => $value) {
+            $pushRequest->method($method)->willReturn($value);
+        }
+        $this->groupTransactionMock->method('getGroupTransactionByTrxId')->willReturn(new \Magento\Framework\DataObject());
+        $this->groupTransactionMock->expects($this->once())->method('createGroupTransaction')
+            ->with('300000123', 'PART_KEY', 'ideal', 'EUR', 10.0, 190, 'GROUP_KEY', 'partialpayment', $stored);
+
+        $instance = $this->getInstance();
+        $this->setProperty('order', $order, $instance);
+        $this->setProperty('pushRequest', $pushRequest, $instance);
+
+        $this->invoke('saveNewGroupTransactionIfNeeded', $instance);
+    }
+
+    public static function cartOfOrderProvider(): array
+    {
+        return ['cart' => ['7', 7], 'no cart' => [null, null]];
+    }
+
     public function testARelatedPartialPaymentMakesThePushAPartOfASplitPayment(): void
     {
         $this->groupTransactionMock->method('getGroupTransactionByTrxId')->willReturn(new \Magento\Framework\DataObject());

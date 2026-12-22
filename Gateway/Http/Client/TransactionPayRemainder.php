@@ -80,16 +80,18 @@ class TransactionPayRemainder extends DefaultTransaction
     /**
      * Set service action before request builders
      *
-     * @param string $orderIncrementId
+     * @param string   $orderIncrementId
+     * @param int|null $quoteId The cart the order was placed from
      *
      * @return string
      */
-    public function setServiceAction(string $orderIncrementId): string
+    public function setServiceAction(string $orderIncrementId, ?int $quoteId = null): string
     {
         return $this->payReminderService->getServiceAction(
             $orderIncrementId,
             $this->serviceAction,
-            $this->newServiceAction
+            $this->newServiceAction,
+            $quoteId
         );
     }
 }

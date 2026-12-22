@@ -41,7 +41,10 @@ class AmountDataBuilder extends AbstractDataBuilder
     {
         parent::initialize($buildSubject);
 
-        $serviceAction = $this->payReminderService->getServiceAction($this->getOrder()->getIncrementId());
+        $serviceAction = $this->payReminderService->getServiceAction(
+            $this->getOrder()->getIncrementId(),
+            quoteId: (int)$this->getOrder()->getQuoteId()
+        );
 
         $remainderActions = [
             TransactionType::PAY_REMAINDER,

@@ -550,19 +550,56 @@ class PaymentGroupTransaction extends AbstractHelper
     /**
      * The cart that made the part-payments under a reserved order number
      *
-     * @param string $orderId
+     * The part-payments of the given transaction (its own key or that of the group) decide; otherwise the
+     * successful ones, otherwise any.
+     *
+     * @param string      $orderId
+     * @param string|null $transactionId
      *
      * @return int|null
      */
-    public function getCartOfPartPayments(string $orderId): ?int
+    public function getCartOfPartPayments(string $orderId, ?string $transactionId = null): ?int
     {
+        $carts = [];
         foreach ($this->getAllGroupTransactionItems($orderId) as $item) {
-            if ((int)$item['quote_id'] > 0) {
-                return (int)$item['quote_id'];
+            $quoteId = (int)$item['quote_id'];
+            if ($quoteId === 0) {
+                continue;
             }
+
+            if ((string)$transactionId !== ''
+                && in_array($transactionId, [$item['transaction_id'], $item['relatedtransaction']], true)
+            ) {
+                return $quoteId;
+            }
+
+            $carts[(string)$item['status'] === '190' ? 'successful' : 'other'][] = $quoteId;
         }
 
-        return null;
+        return $carts['successful'][0] ?? $carts['other'][0] ?? null;
+    }
+
+    /**
+     * The successful part-payments of an order, not refunded in full
+     *
+     * Part-payments stored without a cart, before the cart was stored, belong to the order with their number.
+     *
+     * @param string   $incrementId
+     * @param int|null $quoteId The cart the order was placed from; null when the order has none
+     *
+     * @return GroupTransaction[]
+     */
+    public function getItemsOfOrder(string $incrementId, ?int $quoteId): array
+    {
+        $items = $this->getGroupTransactionItems($incrementId);
+        if ((int)$quoteId === 0) {
+            return array_values($items);
+        }
+
+        return array_values(array_filter(
+            $items,
+            static fn($item): bool => in_array((int)$item['quote_id'], [0, (int)$quoteId], true)
+        ));
     }
 
     /**

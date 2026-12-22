@@ -23,6 +23,7 @@ use Buckaroo\Magento2\Model\Giftcard\Api\ApiException;
 use Buckaroo\Magento2\Model\Giftcard\Response\Giftcard as GiftcardResponse;
 use Buckaroo\Magento2\Model\GroupTransaction;
 use Buckaroo\Magento2\Model\Idin\VerificationGuard;
+use Buckaroo\Magento2\Model\LockManagerWrapper;
 use Buckaroo\Magento2\Model\PartialPayment\ApplyService;
 use Buckaroo\Magento2\Model\PartialPayment\Instrument\Voucher;
 use Buckaroo\Magento2\Model\PartialPayment\PartialPaymentRejectedException;
@@ -68,8 +69,29 @@ class ApplyServiceTest extends TestCase
     /** @var ApplyService */
     private $service;
 
+    /** @var LockManagerWrapper&MockObject */
+    private $lockManager;
+
+    /** @var bool */
+    private $lockIsFree = true;
+
+    /** @var string[] What happened, in order */
+    private $events = [];
+
+    /** @var string[] The numbers the cart gets, in order; the last one stays */
+    private $orderNumbers = ['300000001'];
+
     protected function setUp(): void
     {
+        $this->lockManager = $this->createMock(LockManagerWrapper::class);
+        $this->lockManager->method('lockOrder')->willReturnCallback(function (string $name): bool {
+            $this->events[] = "lock $name";
+            return $this->lockIsFree;
+        });
+        $this->lockManager->method('unlockOrder')->willReturnCallback(function (string $name): bool {
+            $this->events[] = "unlock $name";
+            return true;
+        });
         $this->client = $this->createMock(ClientInterface::class);
         $this->gatewayResponse = $this->createMock(GiftcardResponse::class);
         $this->groupTransaction = $this->createMock(PaymentGroupTransaction::class);
@@ -86,6 +108,9 @@ class ApplyServiceTest extends TestCase
         $configProviderFactory->method('get')->with(VoucherConfig::CODE)->willReturn($this->voucherConfig);
 
         $this->requestBodyBuilder = $this->createMock(RequestBodyBuilder::class);
+        $this->requestBodyBuilder->method('reserveOrderNumber')->willReturnCallback(
+            fn(): string => count($this->orderNumbers) > 1 ? array_shift($this->orderNumbers) : $this->orderNumbers[0]
+        );
         $this->requestBodyBuilder->method('getCurrency')->willReturn('EUR');
         $this->requestBodyBuilder->method('build')->willReturn(['payment_method' => 'buckaroovoucher']);
 
@@ -102,7 +127,8 @@ class ApplyServiceTest extends TestCase
             $paymentHelper,
             $configProviderFactory,
             $this->createMock(VerificationGuard::class),
-            $this->createMock(BuckarooLoggerInterface::class)
+            $this->createMock(BuckarooLoggerInterface::class),
+            $this->lockManager
         );
     }
 
@@ -114,6 +140,96 @@ class ApplyServiceTest extends TestCase
         $this->expectExceptionMessage('Please enter a voucher code.');
 
         $this->service->apply($this->createQuote(), new Voucher('  '));
+    }
+
+    public function testTheOrderNumberIsLockedWhileThePartPaymentIsMade(): void
+    {
+        $this->recordGatewayCalls();
+
+        $this->applyAndIgnoreTheResult();
+
+        $this->assertSame(['lock part_payment_300000001', 'pay', 'unlock part_payment_300000001'], $this->events);
+    }
+
+    /**
+     * Another cart paid under the number while this one waited, so this one got a new number
+     */
+    public function testANumberReplacedUnderTheLockIsLockedInstead(): void
+    {
+        $this->orderNumbers = ['300000001', '300000002'];
+        $this->recordGatewayCalls();
+
+        $this->applyAndIgnoreTheResult();
+
+        $this->assertSame([
+            'lock part_payment_300000001',
+            'unlock part_payment_300000001',
+            'lock part_payment_300000002',
+            'pay',
+            'unlock part_payment_300000002',
+        ], $this->events);
+    }
+
+    public function testNothingIsPaidWhenTheOrderNumberStaysLocked(): void
+    {
+        $this->lockIsFree = false;
+        $this->recordGatewayCalls();
+
+        $this->applyAndIgnoreTheResult();
+
+        $this->assertSame(['lock part_payment_300000001'], $this->events);
+    }
+
+    public function testNothingIsPaidWhenTheOrderNumberKeepsChanging(): void
+    {
+        $this->orderNumbers = ['1', '2', '3', '4', '5', '6', '7'];
+        $this->recordGatewayCalls();
+
+        $this->applyAndIgnoreTheResult();
+
+        $this->assertCount(10, $this->events);
+        $this->assertSame('unlock part_payment_5', end($this->events));
+    }
+
+    public function testTheLockIsReleasedWhenTheNumberCannotBeReserved(): void
+    {
+        $requestBodyBuilder = $this->createMock(RequestBodyBuilder::class);
+        $requestBodyBuilder->method('getCurrency')->willReturn('EUR');
+        $calls = 0;
+        $requestBodyBuilder->method('reserveOrderNumber')->willReturnCallback(static function () use (&$calls): string {
+            if ($calls++ === 0) {
+                return '300000001';
+            }
+            throw new \RuntimeException('The cart could not be saved');
+        });
+        $this->recordGatewayCalls();
+
+        try {
+            $this->serviceWith(['requestBodyBuilder' => $requestBodyBuilder])->apply($this->createQuote(), new Voucher('CODE'));
+            $this->fail('The part-payment must not continue');
+        } catch (PartialPaymentUnavailableException $e) {
+            $this->assertSame('The cart could not be saved', $e->getPrevious()->getMessage());
+        }
+
+        $this->assertSame(['lock part_payment_300000001', 'unlock part_payment_300000001'], $this->events);
+    }
+
+    private function recordGatewayCalls(): void
+    {
+        $this->client->method('placeRequest')->willReturnCallback(function (): array {
+            $this->events[] = 'pay';
+            throw new \RuntimeException('Gateway not reachable');
+        });
+    }
+
+    private function applyAndIgnoreTheResult(): void
+    {
+        try {
+            $this->service->apply($this->createQuote(), new Voucher('CODE'));
+            $this->fail('The part-payment must not succeed');
+        } catch (PartialPaymentUnavailableException $e) {
+            $this->assertStringContainsString('try again in a moment', $e->getMessage());
+        }
     }
 
     public function testInactiveCartIsRejected(): void
@@ -327,7 +443,8 @@ class ApplyServiceTest extends TestCase
             $overrides['paymentHelper'] ?? $paymentHelper,
             $configProviderFactory,
             $this->createMock(VerificationGuard::class),
-            $this->createMock(BuckarooLoggerInterface::class)
+            $this->createMock(BuckarooLoggerInterface::class),
+            $this->lockManager
         );
     }
 }

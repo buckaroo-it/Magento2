@@ -37,10 +37,9 @@ class PayReminderServiceTest extends BaseTest
     {
         $instance = $this->getInstance();
 
-        $this->paymentGroupTransactionMock->method('getAlreadyPaid')->willReturnMap([
-            ['100000001', null, 30.0],
-            ['100000002', null, 0.0],
-        ]);
+        $this->paymentGroupTransactionMock->method('getItemsOfOrder')->willReturnCallback(
+            static fn(string $incrementId): array => $incrementId === '100000001' ? [['amount' => '30', 'refunded_amount' => null]] : []
+        );
 
         $orderA = $this->getFakeMock(Order::class)->onlyMethods([])->getMock();
         $orderA->setData(['increment_id' => '100000001', 'grand_total' => 100.0]);
@@ -67,9 +66,9 @@ class PayReminderServiceTest extends BaseTest
     public function testResetStateReadsTheAlreadyPaidAmountAgain(): void
     {
         $instance = $this->getInstance();
-        $this->paymentGroupTransactionMock->method('getAlreadyPaid')
+        $this->paymentGroupTransactionMock->method('getItemsOfOrder')
             ->with('100000001')
-            ->willReturnOnConsecutiveCalls(0.0, 30.0);
+            ->willReturnOnConsecutiveCalls([], [['amount' => '30', 'refunded_amount' => null]]);
 
         $order = $this->getFakeMock(Order::class)->onlyMethods([])->getMock();
         $order->setData(['increment_id' => '100000001', 'grand_total' => 100.0]);
@@ -89,11 +88,52 @@ class PayReminderServiceTest extends BaseTest
     {
         $instance = $this->getInstance();
 
-        $this->paymentGroupTransactionMock->method('getAlreadyPaid')->willReturn(0.0);
+        $this->paymentGroupTransactionMock->method('getItemsOfOrder')->willReturn([]);
 
         $order = $this->getFakeMock(Order::class)->onlyMethods([])->getMock();
         $order->setData(['increment_id' => '100000003', 'grand_total' => 25.0]);
 
         $this->assertSame(0.0, $instance->getPayRemainder($order));
+    }
+
+    /**
+     * The remainder of an order is what its own cart did not pay yet
+     */
+    public function testRemainderAndPaymentGroupAreThoseOfTheCartOfTheOrder(): void
+    {
+        $instance = $this->getInstance();
+        $this->paymentGroupTransactionMock->expects($this->atLeastOnce())->method('getItemsOfOrder')
+            ->with('100000001', 7)
+            ->willReturn([
+                ['amount' => '30', 'refunded_amount' => '5', 'relatedtransaction' => 'GROUP1'],
+                ['amount' => '10', 'refunded_amount' => null, 'relatedtransaction' => 'GROUP2'],
+            ]);
+
+        $order = $this->getFakeMock(Order::class)->onlyMethods([])->getMock();
+        $order->setData(['increment_id' => '100000001', 'grand_total' => 100.0, 'quote_id' => '7']);
+
+        $this->assertSame('payRemainder', $instance->getServiceAction('100000001', quoteId: 7));
+        $this->assertTrue($instance->isPayRemainder($order));
+        $this->assertSame(65.0, $instance->getPayRemainder($order));
+        $this->assertSame('GROUP2', $instance->getOriginalTransactionKey($order));
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('firstReadProvider')]
+    public function testEveryFirstReadUsesTheCartOfTheOrder(string $read): void
+    {
+        $instance = $this->getInstance();
+        $this->paymentGroupTransactionMock->expects($this->once())->method('getItemsOfOrder')
+            ->with('100000001', 7)
+            ->willReturn([]);
+
+        $order = $this->getFakeMock(Order::class)->onlyMethods([])->getMock();
+        $order->setData(['increment_id' => '100000001', 'grand_total' => 100.0, 'quote_id' => '7']);
+
+        $this->assertEmpty($instance->$read($order));
+    }
+
+    public static function firstReadProvider(): array
+    {
+        return [['isPayRemainder'], ['getPayRemainder'], ['getOriginalTransactionKey']];
     }
 }

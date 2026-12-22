@@ -76,7 +76,10 @@ class PaypalExtrainfoDataBuilder extends AbstractDataBuilder
             return [];
         }
 
-        $serviceAction = $this->payReminderService->getServiceAction($this->getOrder()->getIncrementId());
+        $serviceAction = $this->payReminderService->getServiceAction(
+            $this->getOrder()->getIncrementId(),
+            quoteId: (int)$this->getOrder()->getQuoteId()
+        );
         if (!empty($serviceAction) && ($serviceAction == 'PayRemainder')) {
             return [];
         }

@@ -392,7 +392,10 @@ class Giftcard implements ResetAfterRequestInterface
     public function rollbackAllPartialPayments($order)
     {
         try {
-            $transactions = $this->groupTransaction->getGroupTransactionItems($order->getIncrementId());
+            $transactions = $this->groupTransaction->getItemsOfOrder(
+                (string)$order->getIncrementId(),
+                (int)$order->getQuoteId()
+            );
             foreach ($transactions as $transaction) {
                 $this->giftcardRemoveService->remove(
                     $transaction->getTransactionId(),

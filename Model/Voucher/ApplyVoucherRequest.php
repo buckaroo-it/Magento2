@@ -251,10 +251,6 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
         $quote = $this->quote;
         $previousOrderId = $quote->getReservedOrderId();
         $quote->reserveOrderId();
-        if ($previousOrderId === null) {
-            // Checks the new number: it is replaced when an order already has it
-            $quote->reserveOrderId();
-        }
         if ($quote->getReservedOrderId() !== $previousOrderId) {
             $this->cartRepository->save($quote);
         }

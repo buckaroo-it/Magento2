@@ -210,7 +210,10 @@ class GatewayCommand implements CommandInterface
             $this->cancelOrder->cancelPreviousPendingOrder($paymentDO);
 
             if ($this->client instanceof TransactionPayRemainder) {
-                $commandSubject['action'] = $this->client->setServiceAction($orderIncrementId);
+                $commandSubject['action'] = $this->client->setServiceAction(
+                    $orderIncrementId,
+                    (int)$order->getQuoteId()
+                );
             }
 
             if ($this->shouldSkipCommand($commandSubject)) {

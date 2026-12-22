@@ -185,12 +185,12 @@ class TransactionPayRemainderTest extends BaseTest
 
         $this->payReminderServiceMock->expects($this->once())
             ->method('getServiceAction')
-            ->with('100000777', TransactionType::PAY, TransactionType::PAY_REMAINDER)
+            ->with('100000777', TransactionType::PAY, TransactionType::PAY_REMAINDER, 7)
             ->willReturn(TransactionType::PAY_REMAINDER);
 
         $this->assertSame(
             TransactionType::PAY_REMAINDER,
-            $this->createClient()->setServiceAction('100000777')
+            $this->createClient()->setServiceAction('100000777', 7)
         );
     }
 }

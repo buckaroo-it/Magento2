@@ -27,6 +27,7 @@ use Magento\Quote\Api\CartRepositoryInterface;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ * @SuppressWarnings(PHPMD.CookieAndSessionMisuse)
  */
 class RestoreQuote implements ObserverInterface
 {
@@ -171,7 +172,11 @@ class RestoreQuote implements ObserverInterface
 
                     if ($restored && $restoredQuoteId) {
                         $this->checkoutSession->getQuote()->setOrigOrderId(null);
-                        $this->rollbackPartialPayment($lastRealOrder->getIncrementId(), $payment);
+                        $this->rollbackPartialPayment(
+                            $lastRealOrder->getIncrementId(),
+                            $payment,
+                            (int)$lastRealOrder->getQuoteId()
+                        );
                         // Flag must be set BEFORE setOrderToCancel: that call performs the
                         // only quote save, so anything set afterwards is silently discarded
                         $this->transferSpamLimitFlag($payment);
@@ -258,11 +263,12 @@ class RestoreQuote implements ObserverInterface
      *
      * @param string                             $incrementId
      * @param \Magento\Sales\Model\Order\Payment $payment
+     * @param int|null                           $quoteId The cart the order was placed from
      */
-    public function rollbackPartialPayment(string $incrementId, $payment): void
+    public function rollbackPartialPayment(string $incrementId, $payment, ?int $quoteId = null): void
     {
         try {
-            $transactions = $this->groupTransaction->getGroupTransactionItems($incrementId);
+            $transactions = $this->groupTransaction->getItemsOfOrder($incrementId, $quoteId);
             foreach ($transactions as $transaction) {
                 $this->giftcardRemoveService->remove($transaction->getTransactionId(), $incrementId, $payment);
             }

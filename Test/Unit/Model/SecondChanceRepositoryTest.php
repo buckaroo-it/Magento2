@@ -662,10 +662,7 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
         $quoteCollection->method('getIterator')->willReturn(new \ArrayIterator([$earlierQuote]));
         $cartFilters = new \ArrayObject();
         $cartCollection = $this->getEarlierCarts($cartFilters);
-        $quoteCollectionFactory = $this->getFakeMock(
-            \Magento\Quote\Model\ResourceModel\Quote\CollectionFactory::class,
-            true
-        );
+        $quoteCollectionFactory = $this->getFakeMock(\Magento\Quote\Model\ResourceModel\Quote\CollectionFactory::class, true);
         $quoteCollectionFactory->method('create')->willReturnOnConsecutiveCalls($cartCollection, $quoteCollection);
 
         $cartRepository = $this->createMock(\Magento\Quote\Api\CartRepositoryInterface::class);
@@ -675,10 +672,12 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
                 $savedQuotes[] = $quote;
             }
         );
-
         // What was paid under the number from the earlier cart continues with the restored cart
         $groupTransaction = $this->createMock(\Buckaroo\Magento2\Helper\PaymentGroupTransaction::class);
-        $groupTransaction->expects($this->once())->method('moveToCart')->with('000000001-1', [998], 999);
+        $groupTransaction->expects($this->once())->method('moveToCart')->with('000000001-1', [998], 999)
+            ->willReturnCallback(function () use (&$savedQuotes): void { // after the restored cart is saved
+                $this->assertCount(1, $savedQuotes);
+            });
 
         $instance = $this->getInstance([
             'secondChanceCollectionFactory' => $collectionFactory,

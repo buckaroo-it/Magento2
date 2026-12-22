@@ -847,14 +847,8 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
         // From here on the customer has the restored cart, so the link counts as used even if
         // one of the remaining steps fails
         try {
-            // Apply the reserved order ID with suffix to the new quote, together with what was already
-            // paid under it from an earlier restored cart
+            // Apply the reserved order ID with suffix to the new quote
             $quote->setReservedOrderId($newOrderId);
-            $this->groupTransaction->moveToCart(
-                (string)$newOrderId,
-                $this->getEarlierRestoredCartIds($quote, (string)$newOrderId),
-                (int)$quote->getId()
-            );
 
             $this->checkoutSession->clearQuote();
             $this->checkoutSession->clearStorage();
@@ -863,6 +857,13 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
 
             // Save quote after session is set to ensure proper context
             $this->cartRepository->save($quote);
+
+            // What was already paid from an earlier restored cart continues in this one
+            $this->groupTransaction->moveToCart(
+                (string)$newOrderId,
+                $this->getEarlierRestoredCartIds($quote, (string)$newOrderId),
+                (int)$quote->getId()
+            );
 
             $this->deactivateEarlierRestoredQuotes($quote, $baseOrderId);
         } catch (\Throwable $e) {

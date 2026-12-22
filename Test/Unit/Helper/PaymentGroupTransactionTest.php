@@ -429,6 +429,53 @@ class PaymentGroupTransactionTest extends TestCase
         ];
     }
 
+    #[DataProvider('cartOfTransactionProvider')]
+    public function testCartOfPartPaymentsOfATransaction(?string $transactionId, int $expected): void
+    {
+        $this->modelCollection([
+            $this->transaction(['quote_id' => '5', 'status' => '490', 'transaction_id' => 'A', 'relatedtransaction' => 'G1']),
+            $this->transaction(['quote_id' => '6', 'status' => '190', 'transaction_id' => 'B', 'relatedtransaction' => 'G2']),
+            $this->transaction(['quote_id' => '7', 'status' => '190', 'transaction_id' => 'C', 'relatedtransaction' => 'G3']),
+        ]);
+
+        $this->assertSame($expected, $this->helper->getCartOfPartPayments('000000042', $transactionId));
+    }
+
+    public static function cartOfTransactionProvider(): array
+    {
+        return [
+            'payment group'           => ['G3', 7],
+            'part-payment'            => ['C', 7],
+            'failed group'            => ['G1', 5],
+            'another transaction'     => ['X', 6],
+            'no transaction'          => [null, 6],
+            'empty transaction'       => ['', 6],
+        ];
+    }
+
+    #[DataProvider('itemsOfOrderProvider')]
+    public function testItemsOfAnOrderAreThoseOfItsCartAndThoseWithoutACart(?int $quoteId, array $expected): void
+    {
+        $this->modelCollection([
+            $this->transaction(['entity_id' => 1, 'amount' => '5', 'quote_id' => null]),
+            $this->transaction(['entity_id' => 2, 'amount' => '5', 'quote_id' => '7']),
+            $this->transaction(['entity_id' => 3, 'amount' => '5', 'quote_id' => '8']),
+        ]);
+
+        $ids = array_map(static fn($item) => $item['entity_id'], $this->helper->getItemsOfOrder('000000042', $quoteId));
+
+        $this->assertSame($expected, $ids);
+    }
+
+    public static function itemsOfOrderProvider(): array
+    {
+        return [
+            'cart of the order'  => [8, [1, 3]],
+            'order without cart' => [null, [1, 2, 3]],
+            'cart id 0'          => [0, [1, 2, 3]],
+        ];
+    }
+
     public function testPartPaymentsAreMovedToACart(): void
     {
         $this->resource->expects($this->once())->method('updateQuoteId')->with('000000042-1', [7, 8], 9)->willReturn(2);

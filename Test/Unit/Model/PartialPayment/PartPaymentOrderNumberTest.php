@@ -64,8 +64,7 @@ class PartPaymentOrderNumberTest extends TestCase
             $cases += [
                 "$name: number is kept"          => [$class, '1', ['1'], '1', false],
                 "$name: number is replaced"      => [$class, '1', ['2'], '2', true],
-                "$name: new number"              => [$class, null, ['1', '1'], '1', true],
-                "$name: new number is replaced"  => [$class, null, ['1', '2'], '2', true],
+                "$name: new number"              => [$class, null, ['1'], '1', true],
             ];
         }
 
@@ -103,7 +102,7 @@ class PartPaymentOrderNumberTest extends TestCase
     {
         $request = (new ObjectManager($this))->getObject($class, ['cartRepository' => $cartRepository]);
         if ($request instanceof RequestBodyBuilder) {
-            return (new \ReflectionMethod($request, 'getIncrementId'))->invoke($request, $quote);
+            return $request->reserveOrderNumber($quote);
         }
 
         return $request->setQuote($quote)->getIncrementId();

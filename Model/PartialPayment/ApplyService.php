@@ -22,6 +22,7 @@ use Buckaroo\Magento2\Model\Giftcard\Api\ApiException;
 use Buckaroo\Magento2\Model\Giftcard\Response\Giftcard as GiftcardResponse;
 use Buckaroo\Magento2\Model\GroupTransaction;
 use Buckaroo\Magento2\Model\Idin\VerificationGuard;
+use Buckaroo\Magento2\Model\LockManagerWrapper;
 use Buckaroo\Magento2\Model\PartialPayment\Instrument\InstrumentInterface;
 use Buckaroo\Magento2\Service\Giftcard\AttemptLimit;
 use Buckaroo\Transaction\Response\TransactionResponse;
@@ -41,6 +42,13 @@ use Magento\Quote\Model\Quote;
  */
 class ApplyService
 {
+    /** Seconds to wait for another part-payment under the same order number */
+    private const LOCK_WAIT = 30;
+
+    private const LOCK_ATTEMPTS = 5;
+
+    private const LOCK_NAME = 'part_payment_';
+
     /**
      * @var RequestBodyBuilder
      */
@@ -92,6 +100,11 @@ class ApplyService
     private $logger;
 
     /**
+     * @var LockManagerWrapper
+     */
+    private $lockManager;
+
+    /**
      * @SuppressWarnings(PHPMD.ExcessiveParameterList)
      *
      * @param RequestBodyBuilder      $requestBodyBuilder
@@ -104,6 +117,7 @@ class ApplyService
      * @param ConfigProviderFactory   $configProviderFactory
      * @param VerificationGuard       $idinVerificationGuard
      * @param BuckarooLoggerInterface $logger
+     * @param LockManagerWrapper      $lockManager
      */
     public function __construct(
         RequestBodyBuilder $requestBodyBuilder,
@@ -115,7 +129,8 @@ class ApplyService
         PaymentHelper $paymentHelper,
         ConfigProviderFactory $configProviderFactory,
         VerificationGuard $idinVerificationGuard,
-        BuckarooLoggerInterface $logger
+        BuckarooLoggerInterface $logger,
+        LockManagerWrapper $lockManager
     ) {
         $this->requestBodyBuilder = $requestBodyBuilder;
         $this->transferFactory = $transferFactory;
@@ -127,6 +142,7 @@ class ApplyService
         $this->configProviderFactory = $configProviderFactory;
         $this->idinVerificationGuard = $idinVerificationGuard;
         $this->logger = $logger;
+        $this->lockManager = $lockManager;
     }
 
     /**
@@ -145,6 +161,80 @@ class ApplyService
         $this->assertCartCanBePaid($quote, $instrument);
         $instrument->validate($quote);
 
+        $lockName = $this->lockOrderNumber($quote);
+
+        try {
+            return $this->pay($quote, $instrument);
+        } finally {
+            $this->lockManager->unlockOrder($lockName);
+        }
+    }
+
+    /**
+     * Lock the order number of the cart, so that two carts never pay under the same number at once
+     *
+     * The number is reserved again under the lock: when another cart paid under it meanwhile, this cart
+     * gets a new one.
+     *
+     * @param Quote $quote
+     *
+     * @throws PartialPaymentUnavailableException
+     *
+     * @return string Name of the lock
+     */
+    private function lockOrderNumber(Quote $quote): string
+    {
+        $cause = null;
+        $lockName = null;
+
+        try {
+            $orderNumber = $this->requestBodyBuilder->reserveOrderNumber($quote);
+            for ($attempt = 0; $attempt < self::LOCK_ATTEMPTS; $attempt++) {
+                if (!$this->lockManager->lockOrder(self::LOCK_NAME . $orderNumber, self::LOCK_WAIT)) {
+                    break;
+                }
+                $lockName = self::LOCK_NAME . $orderNumber;
+
+                $lockedNumber = $orderNumber;
+                $orderNumber = $this->requestBodyBuilder->reserveOrderNumber($quote);
+                if ($orderNumber === $lockedNumber) {
+                    return $lockName;
+                }
+
+                $this->lockManager->unlockOrder($lockName);
+                $lockName = null;
+            }
+        } catch (\Throwable $e) {
+            $cause = $e;
+            if ($lockName !== null) {
+                $this->lockManager->unlockOrder($lockName);
+            }
+        }
+
+        $this->logger->addError(sprintf(
+            '[PARTIAL_PAYMENT] | [Service] | [%s:%s] - Order number could not be locked | quote: %s | [ERROR]: %s',
+            __METHOD__,
+            __LINE__,
+            $quote->getId(),
+            (string)$cause
+        ));
+
+        throw $this->unavailable($cause);
+    }
+
+    /**
+     * Send the part-payment and store the result
+     *
+     * @param Quote               $quote
+     * @param InstrumentInterface $instrument
+     *
+     * @throws PartialPaymentRejectedException
+     * @throws PartialPaymentUnavailableException
+     *
+     * @return ApplyResult
+     */
+    private function pay(Quote $quote, InstrumentInterface $instrument): ApplyResult
+    {
         $response = $this->send($quote, $instrument);
 
         try {

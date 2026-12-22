@@ -45,7 +45,10 @@ class SkipPushDataBuilder implements BuilderInterface
         $payment = $paymentDO->getPayment();
         $orderId = $paymentDO->getOrder()->getOrderIncrementId();
 
-        $serviceAction = $this->payReminderService->getServiceAction($orderId);
+        $serviceAction = $this->payReminderService->getServiceAction(
+            $orderId,
+            quoteId: (int)$paymentDO->getOrder()->getOrder()->getQuoteId()
+        );
 
         if (!in_array($serviceAction, [TransactionType::PAY_REMAINDER, TransactionType::PAY_REMAINDER_ENCRYPTED], true)) {
             $payment->setAdditionalInformation(self::BUCKAROO_SKIP_PUSH_KEY, 1);

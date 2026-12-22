@@ -96,8 +96,9 @@ class BuckarooFeeTest extends \Buckaroo\Magento2\Test\BaseTest
         $reservedOrderId = '100000123';
 
         $quoteMock = $this->getFakeMock(QuoteStub::class)
-            ->onlyMethods(['getReservedOrderId', 'setBuckarooFee', 'setBaseBuckarooFee'])
+            ->onlyMethods(['getId', 'getReservedOrderId', 'setBuckarooFee', 'setBaseBuckarooFee'])
             ->getMock();
+        $quoteMock->method('getId')->willReturn('7');
         $quoteMock->method('getReservedOrderId')->willReturn($reservedOrderId);
         $quoteMock->expects($this->never())->method('setBuckarooFee');
         $quoteMock->expects($this->never())->method('setBaseBuckarooFee');
@@ -115,7 +116,7 @@ class BuckarooFeeTest extends \Buckaroo\Magento2\Test\BaseTest
             ->getMock();
         $groupTransactionMock->expects($this->once())
             ->method('getAlreadyPaid')
-            ->with($reservedOrderId)
+            ->with($reservedOrderId, 7)
             ->willReturn(10.0);
 
         $instance = $this->getInstance([

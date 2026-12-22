@@ -105,7 +105,7 @@ class RequestBodyBuilder
      */
     public function build(Quote $quote, string $serviceCode): array
     {
-        $incrementId = $this->getIncrementId($quote);
+        $incrementId = $this->reserveOrderNumber($quote);
         $storeId = StoreId::normalize($quote->getStoreId());
         $returnUrl = $this->getReturnUrl($storeId);
         $ip = $this->getClientIp($storeId);
@@ -165,14 +165,10 @@ class RequestBodyBuilder
      *
      * @return string
      */
-    private function getIncrementId(Quote $quote): string
+    public function reserveOrderNumber(Quote $quote): string
     {
         $previousOrderId = $quote->getReservedOrderId();
         $quote->reserveOrderId();
-        if ($previousOrderId === null) {
-            // Checks the new number: it is replaced when an order already has it
-            $quote->reserveOrderId();
-        }
         if ($quote->getReservedOrderId() !== $previousOrderId) {
             $this->cartRepository->save($quote);
         }

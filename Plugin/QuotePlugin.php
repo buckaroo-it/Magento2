@@ -24,7 +24,7 @@ class QuotePlugin
     /**
      * How many new numbers are tried when a new number has part-payments of another cart
      */
-    private const NEW_NUMBER_ATTEMPTS = 10;
+    private const ATTEMPTS = 10;
 
     /**
      * @var PaymentGroupTransaction
@@ -64,26 +64,28 @@ class QuotePlugin
             return $subject;
         }
 
-        if (!$this->hasNumberOfAnotherCart($subject)) {
-            // Preserve second chance order IDs (contain hyphen suffix like "000000230-1")
-            // These are set when customer clicks second chance email link
-            if ($reservedOrderId && strpos($reservedOrderId, '-') !== false) {
+        // Preserve second chance order IDs (contain hyphen suffix like "000000230-1")
+        // These are set when customer clicks second chance email link
+        if ($reservedOrderId
+            && strpos($reservedOrderId, '-') !== false
+            && !$this->hasNumberOfAnotherCart($subject)
+        ) {
+            return $subject;
+        }
+
+        // Magento only checks a number the cart already has against the orders, so a new one is reserved again
+        for ($attempt = 0; $attempt < self::ATTEMPTS; $attempt++) {
+            $previousOrderId = (string)$subject->getReservedOrderId();
+            $proceed();
+
+            if ($this->hasNumberOfAnotherCart($subject)) {
+                $subject->setReservedOrderId(null);
+            } elseif ((string)$subject->getReservedOrderId() === $previousOrderId) {
                 return $subject;
             }
-
-            $proceed();
         }
 
-        $attempts = 0;
-        while ($this->hasNumberOfAnotherCart($subject)) {
-            if ($attempts++ === self::NEW_NUMBER_ATTEMPTS) {
-                throw new LocalizedException(__('The order number could not be reserved. Please try again.'));
-            }
-            $subject->setReservedOrderId(null);
-            $proceed();
-        }
-
-        return $subject;
+        throw new LocalizedException(__('The order number could not be reserved. Please try again.'));
     }
 
     /**

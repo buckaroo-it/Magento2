@@ -355,7 +355,10 @@ class GroupTransactionPushProcessor implements PushProcessorInterface
     protected function getQuoteByReservedOrderId(string $reservedOrderId): ?Quote
     {
         $quote = $this->quoteFactory->create();
-        $quoteId = $this->groupTransaction->getCartOfPartPayments($reservedOrderId);
+        $quoteId = $this->groupTransaction->getCartOfPartPayments(
+            $reservedOrderId,
+            (string)$this->pushRequest->getTransactions()
+        );
         if ($quoteId !== null) {
             $this->quoteResource->load($quote, $quoteId);
         } else {

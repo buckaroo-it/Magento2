@@ -65,22 +65,27 @@ class PayReminderService implements ResetAfterRequestInterface
      */
     public function isPayRemainder(Order $order): bool
     {
-        return $this->getAlreadyPaid($order->getIncrementId()) > 0;
+        return $this->getAlreadyPaid($order->getIncrementId(), (int)$order->getQuoteId()) > 0;
     }
 
     /**
      * Get the amount already paid by partial payment method (giftcard, voucher)
      *
      * @param string|null $incrementId
+     * @param int|null    $quoteId The cart the order was placed from; null counts the payments of every cart
      *
      * @return float
      */
-    public function getAlreadyPaid(?string $incrementId = null): float
+    public function getAlreadyPaid(?string $incrementId = null, ?int $quoteId = null): float
     {
         $key = (string)$incrementId;
 
         if (!isset($this->alreadyPaid[$key])) {
-            $this->setAlreadyPaid($this->paymentGroupTransaction->getAlreadyPaid($incrementId), $incrementId);
+            $alreadyPaid = 0.0;
+            foreach ($this->paymentGroupTransaction->getItemsOfOrder($key, $quoteId) as $item) {
+                $alreadyPaid += (float)$item['amount'] - (float)$item['refunded_amount'];
+            }
+            $this->setAlreadyPaid($alreadyPaid, $incrementId);
         }
 
         return $this->alreadyPaid[$key];
@@ -112,7 +117,7 @@ class PayReminderService implements ResetAfterRequestInterface
         $incrementId = (string)$order->getIncrementId();
 
         if (!isset($this->payRemainder[$incrementId])) {
-            $alreadyPaid = $this->getAlreadyPaid($incrementId);
+            $alreadyPaid = $this->getAlreadyPaid($incrementId, (int)$order->getQuoteId());
 
             $remainder = $alreadyPaid > 0
                 ? $this->getPayRemainderAmount((float)$order->getGrandTotal(), $alreadyPaid)
@@ -161,13 +166,14 @@ class PayReminderService implements ResetAfterRequestInterface
      */
     public function getOriginalTransactionKey(Order $order): ?string
     {
-        $alreadyPaid = $this->getAlreadyPaid($order->getIncrementId());
+        $items = $this->paymentGroupTransaction->getItemsOfOrder(
+            (string)$order->getIncrementId(),
+            (int)$order->getQuoteId()
+        );
+        // The remainder is added to the payment group of the latest part-payment
+        $latest = end($items);
 
-        if ($alreadyPaid > 0) {
-            return $this->paymentGroupTransaction->getGroupTransactionOriginalTransactionKey($order->getIncrementId());
-        }
-
-        return null;
+        return $latest ? $latest['relatedtransaction'] : null;
     }
 
     /**
@@ -176,16 +182,18 @@ class PayReminderService implements ResetAfterRequestInterface
      * @param string $incrementId
      * @param string $serviceAction
      * @param string $newServiceAction
+     * @param int|null $quoteId The cart the order was placed from; null counts the payments of every cart
      *
      * @return string
      */
     public function getServiceAction(
         string $incrementId,
         string $serviceAction = 'pay',
-        string $newServiceAction = 'payRemainder'
+        string $newServiceAction = 'payRemainder',
+        ?int $quoteId = null
     ): string {
         if (!isset($this->serviceAction[$incrementId])) {
-            $alreadyPaid = $this->getAlreadyPaid($incrementId);
+            $alreadyPaid = $this->getAlreadyPaid($incrementId, $quoteId);
 
             if ($alreadyPaid > 0) {
                 $serviceAction = $newServiceAction;

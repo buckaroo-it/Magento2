@@ -49,7 +49,7 @@ class QuotePluginTest extends TestCase
         $quote = $this->reserve('300000001', ['300000001' => 8], ['300000002']);
 
         $this->assertSame('300000002', $quote->getReservedOrderId());
-        $this->assertSame(1, $this->reservations);
+        $this->assertSame(3, $this->reservations);
     }
 
     public function testNewNumberWithPartPaymentsOfAnotherCartIsReplaced(): void
@@ -57,7 +57,17 @@ class QuotePluginTest extends TestCase
         $quote = $this->reserve(null, ['300000001' => 8, '300000002' => 9], ['300000001', '300000002', '300000003']);
 
         $this->assertSame('300000003', $quote->getReservedOrderId());
-        $this->assertSame(3, $this->reservations);
+        $this->assertSame(4, $this->reservations);
+    }
+
+    /**
+     * Magento does not check a new number against the orders, only one the cart already has
+     */
+    public function testNewNumberOfAnExistingOrderIsReplaced(): void
+    {
+        $quote = $this->reserve(null, [], ['300000001', '300000002', '300000003'], ['300000001', '300000002']);
+
+        $this->assertSame('300000003', $quote->getReservedOrderId());
     }
 
     public function testNumberWithoutPartPaymentsIsLeftToMagento(): void
@@ -99,8 +109,9 @@ class QuotePluginTest extends TestCase
      * @param string|null $reservedOrderId The number the cart has
      * @param array       $carts           The cart per number that has part-payments
      * @param string[]    $newNumbers      The numbers Magento reserves, in order
+     * @param string[]    $orders          The numbers that orders have
      */
-    private function reserve(?string $reservedOrderId, array $carts, array $newNumbers): Quote
+    private function reserve(?string $reservedOrderId, array $carts, array $newNumbers, array $orders = []): Quote
     {
         $groupTransaction = $this->createMock(PaymentGroupTransaction::class);
         $groupTransaction->method('isGroupTransaction')->willReturnCallback(
@@ -116,10 +127,11 @@ class QuotePluginTest extends TestCase
 
         $result = (new QuotePlugin($groupTransaction))->aroundReserveOrderId(
             $quote,
-            function () use ($quote, &$newNumbers) {
+            function () use ($quote, &$newNumbers, $orders) {
                 $this->reservations++;
-                // Like Magento: a cart that has a number keeps it
-                if (!$quote->getReservedOrderId()) {
+                // Like Magento: a cart that has a number keeps it, unless an order has that number
+                $current = $quote->getReservedOrderId();
+                if (!$current || in_array($current, $orders, true)) {
                     $quote->setReservedOrderId(array_shift($newNumbers));
                 }
 
