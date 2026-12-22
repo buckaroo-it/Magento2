@@ -135,6 +135,10 @@
         <plugin name="buckaroo_reserve_order_id" type="Buckaroo\Magento2\Plugin\QuotePlugin"/>
     </type>
 
+    <type name="Magento\Framework\Webapi\ServiceInputProcessor">
+        <plugin name="buckaroo_use_stored_reserved_order_id" type="Buckaroo\Magento2\Plugin\Webapi\UseStoredReservedOrderId"/>
+    </type>
+
     <type name="Magento\Quote\Model\Quote\TotalsCollector">
         <plugin name="buckaroo_magento2_fee_total_collector" type="Buckaroo\Magento2\Plugin\TotalsCollector" />
     </type>
