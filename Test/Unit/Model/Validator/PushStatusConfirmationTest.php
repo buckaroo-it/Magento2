@@ -108,7 +108,6 @@ class PushStatusConfirmationTest extends TestCase
         $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]);
 
         $this->assertRefused($push, 'reason: Buckaroo status 890');
-        $this->assertSame(self::INVITATION_KEY . ',' . self::KEY, $push->getTransactions());
     }
 
     public function testRejectsPushThatNamesSeveralTransactionsWhenTheLookupOfThePaymentFails(): void
@@ -121,6 +120,25 @@ class PushStatusConfirmationTest extends TestCase
             $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]),
             'reason: status lookup failed: timeout'
         );
+    }
+
+    #[DataProvider('notLookedUpProvider')]
+    public function testPushThatIsNotLookedUpIsProcessedWithTheKeyOfThePaymentToo(array $fields): void
+    {
+        $this->adapter->expects($this->never())->method('getTransactionStatus');
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY] + $fields);
+
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(self::KEY, $push->getTransactions());
+    }
+
+    public static function notLookedUpProvider(): array
+    {
+        return [
+            'pending' => [['brq_statuscode' => '791']],
+            'failed'  => [['brq_statuscode' => '490']],
+            'refund'  => [['brq_amount_credit' => '40.05']],
+        ];
     }
 
     #[DataProvider('oneTransactionProvider')]

@@ -87,11 +87,16 @@ class PushStatusConfirmation
             return $this->refuse($order, 'status code is not a number');
         }
 
+        // Every push about a payment is processed with the same key, whatever its status
+        $transactionKey = $this->paymentKey($request);
+        if ($transactionKey !== '') {
+            $request->setTransactions($transactionKey);
+        }
+
         if ((int)$statusCode !== self::STATUS_SUCCESS || !empty($request->getAmountCredit())) {
             return true;
         }
 
-        $transactionKey = $this->paymentKey($request);
         if ($transactionKey === '') {
             // Data request pushes (Klarna reservations) have no transaction to look up.
             if (!empty($request->getDatarequest())) {
@@ -127,8 +132,6 @@ class PushStatusConfirmation
     /**
      * Whether Buckaroo confirms the payment the push reports
      *
-     * A confirmed push is processed with the key of the payment, so every delivery of it has the same key.
-     *
      * @param OrderInterface       $order
      * @param PushRequestInterface $request
      * @param string               $transactionKey
@@ -156,8 +159,6 @@ class PushStatusConfirmation
         if ($mismatch !== null) {
             return $this->refuse($order, $mismatch);
         }
-
-        $request->setTransactions($transactionKey);
 
         return true;
     }
