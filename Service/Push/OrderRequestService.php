@@ -195,10 +195,7 @@ class OrderRequestService
      */
     protected function getOrderByTransactionKey($pushRequest)
     {
-        $trxId = $this->getTransactionKey($pushRequest);
-
-        $this->transaction->load($trxId, 'txn_id');
-        $order = $this->transaction->getOrder();
+        $order = $this->getOrderByPaymentTransaction($pushRequest);
 
         if (!$order || !$order->getId()) {
             $order = $this->getOrderByKlarnaReservationNumber($pushRequest);
@@ -213,6 +210,53 @@ class OrderRequestService
         }
 
         return $order;
+    }
+
+    /**
+     * Get the order of the payment transaction that is stored under a key of the push
+     *
+     * @param PushRequestInterface $pushRequest
+     *
+     * @return Order|null
+     */
+    private function getOrderByPaymentTransaction($pushRequest)
+    {
+        $trxId = $this->getTransactionKey($pushRequest);
+
+        $this->transaction->load($trxId, 'txn_id');
+        $order = $this->transaction->getOrder();
+
+        if ((!$order || !$order->getId()) && $this->hasOtherKlarnaDataRequestKey($pushRequest, $trxId)) {
+            // A Klarna payment can be stored under its data request key.
+            $this->transaction->load($pushRequest->getDatarequest(), 'txn_id');
+            $order = $this->transaction->getOrder();
+        }
+
+        return $order;
+    }
+
+    /**
+     * Whether a Klarna push carries a data request key that was not used for the lookup yet
+     *
+     * @param PushRequestInterface $pushRequest
+     * @param string               $usedKey
+     *
+     * @return bool
+     */
+    private function hasOtherKlarnaDataRequestKey($pushRequest, string $usedKey): bool
+    {
+        $dataRequestKey = (string)$pushRequest->getDatarequest();
+        if ($dataRequestKey === '' || $dataRequestKey === $usedKey) {
+            return false;
+        }
+
+        foreach ([$pushRequest->getPrimaryService(), $pushRequest->getTransactionMethod()] as $service) {
+            if (is_string($service) && stripos($service, 'klarna') === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
