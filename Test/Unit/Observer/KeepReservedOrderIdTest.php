@@ -110,10 +110,34 @@ class KeepReservedOrderIdTest extends TestCase
         $this->observe($quote);
     }
 
-    public function testCartThatWasNotLoadedIsComparedWithItsStoredNumber(): void
+    public function testCartSavedAsReceivedKeepsItsStoredNumber(): void
     {
-        $this->noOwnOrder();
-        $this->partPayments(['300000002']);
+        $this->groupTransaction->expects($this->never())->method('getAllGroupTransactionItems');
+        $this->orderResource->expects($this->never())->method('getConnection');
+        $this->quoteResource->expects($this->never())->method('getReservedOrderId');
+        $this->storedNumber(5, '300000001');
+        $this->logger->expects($this->once())
+            ->method('addWarning')
+            ->with($this->stringEndsWith('| quote: 5 | requested: 300000002 | kept: 300000001'));
+        $quote = $this->quote(5, '300000002', null);
+        $quote->expects($this->once())->method('setReservedOrderId')->with('300000001');
+
+        $this->observe($quote);
+    }
+
+    public function testCartSavedAsReceivedWithoutStoredNumberGetsNone(): void
+    {
+        $this->groupTransaction->expects($this->never())->method('getAllGroupTransactionItems');
+        $this->quoteResource->expects($this->never())->method('getReservedOrderId');
+        $this->storedNumber(5, '');
+        $quote = $this->quote(5, '300000002', null);
+        $quote->expects($this->once())->method('setReservedOrderId')->with(null);
+
+        $this->observe($quote);
+    }
+
+    public function testCartSavedAsReceivedWithAnEmptyLoadStateKeepsItsStoredNumber(): void
+    {
         $this->storedNumber(5, '300000001');
         $quote = $this->quote(5, '300000002', null);
         $quote->expects($this->once())->method('setReservedOrderId')->with('300000001');
@@ -165,7 +189,7 @@ class KeepReservedOrderIdTest extends TestCase
         $this->quoteResource->expects($this->exactly(2))
             ->method('getReservedOrderId')
             ->willReturnOnConsecutiveCalls('300000009', '300000010');
-        $quote = $this->quote(5, '300000002', null);
+        $quote = $this->quote(5, '300000002', ['reserved_order_id' => null]);
         $quote->expects($this->once())->method('setReservedOrderId')->with('300000010');
 
         $this->observe($quote);
@@ -180,7 +204,7 @@ class KeepReservedOrderIdTest extends TestCase
         $this->logger->expects($this->once())
             ->method('addWarning')
             ->with($this->stringEndsWith('| requested: 300000002 | kept: '));
-        $quote = $this->quote(5, '300000002', null);
+        $quote = $this->quote(5, '300000002', ['reserved_order_id' => null]);
         $quote->expects($this->once())->method('setReservedOrderId')->with(null);
 
         $this->observe($quote);
@@ -194,7 +218,7 @@ class KeepReservedOrderIdTest extends TestCase
         $this->quoteResource->expects($this->exactly(2))
             ->method('getReservedOrderId')
             ->willReturnOnConsecutiveCalls('', '300000010');
-        $quote = $this->quote(5, '300000002', null);
+        $quote = $this->quote(5, '300000002', ['reserved_order_id' => null]);
         $quote->expects($this->once())->method('setReservedOrderId')->with('300000010');
 
         $this->observe($quote);
@@ -207,7 +231,7 @@ class KeepReservedOrderIdTest extends TestCase
         $this->ownOrder(5, '300000002', '77');
         $this->quoteResource->expects($this->never())->method('getReservedOrderId');
         $this->logger->expects($this->never())->method('addWarning');
-        $quote = $this->quote(5, '300000002', null);
+        $quote = $this->quote(5, '300000002', ['reserved_order_id' => null]);
         $quote->expects($this->never())->method('setReservedOrderId');
 
         $this->observe($quote);
@@ -218,7 +242,7 @@ class KeepReservedOrderIdTest extends TestCase
         $this->partPayments(['300000002']);
         $this->storedNumber(5, '300000001');
         $this->ownOrder(5, '300000002', false);
-        $quote = $this->quote(5, '300000002', null);
+        $quote = $this->quote(5, '300000002', ['reserved_order_id' => '300000001']);
         $quote->expects($this->once())->method('setReservedOrderId')->with('300000001');
 
         $this->observe($quote);

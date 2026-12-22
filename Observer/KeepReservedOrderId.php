@@ -25,9 +25,10 @@ use Magento\Sales\Model\ResourceModel\Order as OrderResource;
 /**
  * Keeps a reserved order number with part-payments on the cart it was reserved for
  *
- * Part-payments (giftcards, vouchers) are stored under the reserved order number of the cart. A cart
- * therefore keeps the number it had when it is saved with a number that already has part-payments. A cart
- * that had no number gets a new one.
+ * Part-payments (giftcards, vouchers) are stored under the reserved order number of the cart, so the
+ * number of a cart is not taken from a request: a cart that is saved as it came in with the request keeps
+ * the number it has in the database. A cart that this code loaded keeps its number when it is saved with
+ * one that already has part-payments, and gets a new one when it had none.
  *
  * Registered for web API requests, where a cart can be saved with values from the request.
  */
@@ -96,14 +97,17 @@ class KeepReservedOrderId implements ObserverInterface
         }
 
         $storedOrderId = $this->getStoredReservedOrderId($quote, $reservedOrderId);
-        if ($storedOrderId === $reservedOrderId
-            || !$this->hasPartPayments($reservedOrderId)
-            || $this->isNumberOfOwnOrder($quote, $reservedOrderId)
-        ) {
+        if ($storedOrderId === $reservedOrderId) {
             return;
         }
 
-        $keptOrderId = $storedOrderId !== '' ? $storedOrderId : $this->getNewReservedOrderId($quote);
+        if ($this->isSavedAsReceived($quote)) {
+            $keptOrderId = $storedOrderId !== '' ? $storedOrderId : null;
+        } elseif (!$this->hasPartPayments($reservedOrderId) || $this->isNumberOfOwnOrder($quote, $reservedOrderId)) {
+            return;
+        } else {
+            $keptOrderId = $storedOrderId !== '' ? $storedOrderId : $this->getNewReservedOrderId($quote);
+        }
 
         $this->logger->addWarning(sprintf(
             '[QUOTE] | [Observer] | [%s:%s] - Reserved order number kept | quote: %s | requested: %s | kept: %s',
@@ -115,6 +119,18 @@ class KeepReservedOrderId implements ObserverInterface
         ));
 
         $quote->setReservedOrderId($keptOrderId);
+    }
+
+    /**
+     * Whether an existing cart is saved without having been loaded, with the values of the request
+     *
+     * @param Quote $quote
+     *
+     * @return bool
+     */
+    private function isSavedAsReceived(Quote $quote): bool
+    {
+        return (bool)$quote->getId() && !is_array($quote->getOrigData());
     }
 
     /**
