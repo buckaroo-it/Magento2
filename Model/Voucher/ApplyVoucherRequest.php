@@ -204,7 +204,10 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
     protected function getBody(): array
     {
         $incrementId = $this->getIncrementId();
-        $originalTransactionKey = $this->groupTransaction->getGroupTransactionOriginalTransactionKey($incrementId);
+        $originalTransactionKey = $this->groupTransaction->getGroupTransactionOriginalTransactionKey(
+            $incrementId,
+            (int)$this->quote->getId()
+        );
 
         $ip = $this->getIp($this->getStoreId());
         $body = [
@@ -246,12 +249,16 @@ class ApplyVoucherRequest implements ApplyVoucherRequestInterface
     {
         /** @var Quote $quote */
         $quote = $this->quote;
-        if ($quote->getReservedOrderId() !== null) {
-            return $quote->getReservedOrderId();
-        }
+        $previousOrderId = $quote->getReservedOrderId();
         $quote->reserveOrderId();
-        $this->cartRepository->save($quote);
-        return $quote->getReservedOrderId();
+        if ($previousOrderId === null) {
+            // Checks the new number: it is replaced when an order already has it
+            $quote->reserveOrderId();
+        }
+        if ($quote->getReservedOrderId() !== $previousOrderId) {
+            $this->cartRepository->save($quote);
+        }
+        return (string)$quote->getReservedOrderId();
     }
 
     /**

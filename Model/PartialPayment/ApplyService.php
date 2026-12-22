@@ -327,7 +327,7 @@ class ApplyService
      */
     private function createResult(Quote $quote, TransactionResponse $response): ApplyResult
     {
-        $alreadyPaid = (float)$this->groupTransaction->getAlreadyPaid($quote->getReservedOrderId());
+        $alreadyPaid = (float)$this->groupTransaction->getAlreadyPaid($quote->getReservedOrderId(), (int)$quote->getId());
         $remainderDetails = $response->data()['RequiredAction']['PayRemainderDetails'] ?? [];
 
         $remainder = isset($remainderDetails['RemainderAmount']) && is_scalar($remainderDetails['RemainderAmount'])

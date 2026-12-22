@@ -79,9 +79,10 @@ class VoucherOrderCoverageGuard implements ObserverInterface
         }
 
         $incrementId = $order->getIncrementId();
-        $alreadyPaid = (float)$this->groupTransaction->getAlreadyPaid($incrementId);
+        $quoteId = (int)$order->getQuoteId();
+        $alreadyPaid = (float)$this->groupTransaction->getAlreadyPaid($incrementId, $quoteId);
         if ($alreadyPaid >= (float)$order->getGrandTotal() - self::AMOUNT_TOLERANCE
-            && $this->hasVoucherPayment($incrementId)
+            && $this->hasVoucherPayment($incrementId, $quoteId)
         ) {
             return;
         }
@@ -95,12 +96,13 @@ class VoucherOrderCoverageGuard implements ObserverInterface
      * Whether a voucher is among the successful partial payments of the order
      *
      * @param string|null $incrementId
+     * @param int         $quoteId
      *
      * @return bool
      */
-    private function hasVoucherPayment(?string $incrementId): bool
+    private function hasVoucherPayment(?string $incrementId, int $quoteId): bool
     {
-        foreach ($this->groupTransaction->getGroupTransactionItems($incrementId) as $item) {
+        foreach ($this->groupTransaction->getGroupTransactionItems($incrementId, $quoteId) as $item) {
             if ($item['servicecode'] === Voucher::SERVICE_CODE) {
                 return true;
             }

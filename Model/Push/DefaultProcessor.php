@@ -1625,7 +1625,8 @@ class DefaultProcessor implements PushProcessorInterface
                 (float)$amount,
                 (int)$this->pushRequest->getStatusCode(),
                 $this->pushRequest->getRelatedtransactionPartialpayment(),
-                'partialpayment'
+                'partialpayment',
+                (int)$this->order->getQuoteId() ?: null
             );
         } catch (Exception $e) {
             $this->logger->addError(sprintf(

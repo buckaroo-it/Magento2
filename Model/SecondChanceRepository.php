@@ -14,6 +14,7 @@ declare (strict_types = 1);
 
 namespace Buckaroo\Magento2\Model;
 
+use Buckaroo\Magento2\Helper\PaymentGroupTransaction;
 use Buckaroo\Magento2\Helper\StoreId;
 use Buckaroo\Magento2\Api\Data\SecondChanceInterfaceFactory;
 use Buckaroo\Magento2\Api\Data\SecondChanceSearchResultsInterfaceFactory;
@@ -65,6 +66,7 @@ use Buckaroo\Magento2\Service\Sales\Quote\Recreate as QuoteRecreateService;
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  * @SuppressWarnings(PHPMD.ExcessiveParameterList)
  * @SuppressWarnings(PHPMD.ExcessiveClassComplexity)
+ * @SuppressWarnings(PHPMD.CookieAndSessionMisuse)
  */
 class SecondChanceRepository implements SecondChanceRepositoryInterface
 {
@@ -245,6 +247,11 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
     private $quoteCollectionFactory;
 
     /**
+     * @var PaymentGroupTransaction
+     */
+    private $groupTransaction;
+
+    /**
      * @param ResourceSecondChance                                 $resource
      * @param SecondChanceFactory                                  $secondChanceFactory
      * @param SecondChanceInterfaceFactory                         $dataSecondChanceFactory
@@ -275,6 +282,7 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
      * @param CartRepositoryInterface                              $cartRepository
      * @param FollowUpOrderFinder                                  $followUpOrderFinder
      * @param QuoteCollectionFactory|null                          $quoteCollectionFactory
+     * @param PaymentGroupTransaction|null                         $groupTransaction
      */
     public function __construct(
         ResourceSecondChance $resource,
@@ -306,7 +314,8 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
         Manager $orderIncrementIdChecker,
         CartRepositoryInterface $cartRepository,
         FollowUpOrderFinder $followUpOrderFinder,
-        ?QuoteCollectionFactory $quoteCollectionFactory = null
+        ?QuoteCollectionFactory $quoteCollectionFactory = null,
+        ?PaymentGroupTransaction $groupTransaction = null
     ) {
         $this->resource                         = $resource;
         $this->secondChanceFactory              = $secondChanceFactory;
@@ -339,6 +348,8 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
         $this->followUpOrderFinder              = $followUpOrderFinder;
         $this->quoteCollectionFactory           = $quoteCollectionFactory
             ?: ObjectManager::getInstance()->get(QuoteCollectionFactory::class);
+        $this->groupTransaction                 = $groupTransaction
+            ?: ObjectManager::getInstance()->get(PaymentGroupTransaction::class);
     }
 
     /**
@@ -836,8 +847,10 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
         // From here on the customer has the restored cart, so the link counts as used even if
         // one of the remaining steps fails
         try {
-            // Apply the reserved order ID with suffix to the new quote
+            // Apply the reserved order ID with suffix to the new quote, together with what was already
+            // paid under it from an earlier restored cart
             $quote->setReservedOrderId($newOrderId);
+            $this->groupTransaction->moveToCart((string)$newOrderId, (int)$quote->getId());
 
             $this->checkoutSession->clearQuote();
             $this->checkoutSession->clearStorage();

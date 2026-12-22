@@ -127,7 +127,10 @@ class RequestBodyBuilder
             ],
         ];
 
-        $originalTransactionKey = $this->groupTransaction->getGroupTransactionOriginalTransactionKey($incrementId);
+        $originalTransactionKey = $this->groupTransaction->getGroupTransactionOriginalTransactionKey(
+            $incrementId,
+            (int)$quote->getId()
+        );
         if ($originalTransactionKey !== null) {
             $body['originalTransactionKey'] = $originalTransactionKey;
         }
@@ -164,8 +167,13 @@ class RequestBodyBuilder
      */
     private function getIncrementId(Quote $quote): string
     {
-        if ($quote->getReservedOrderId() === null) {
+        $previousOrderId = $quote->getReservedOrderId();
+        $quote->reserveOrderId();
+        if ($previousOrderId === null) {
+            // Checks the new number: it is replaced when an order already has it
             $quote->reserveOrderId();
+        }
+        if ($quote->getReservedOrderId() !== $previousOrderId) {
             $this->cartRepository->save($quote);
         }
 

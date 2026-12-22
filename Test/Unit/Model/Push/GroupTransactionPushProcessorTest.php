@@ -167,6 +167,24 @@ class GroupTransactionPushProcessorTest extends TestCase
         $this->assertTrue($this->createProcessor()->processPush($this->createPushRequest('490')));
     }
 
+    public function testTheCartThatMadeThePartPaymentsIsUsedWhenItIsKnown(): void
+    {
+        $missing = $this->createOrder(null, Order::STATE_NEW);
+        $missing->method('loadByIncrementId')->willReturnSelf();
+        $this->orderRequestService->method('getOrderByRequest')->willReturn($missing);
+        $this->groupTransaction->method('getCartOfPartPayments')->with('300000123')->willReturn(17);
+
+        $quote = $this->createMock(QuoteStub::class);
+        $quote->method('isEmpty')->willReturn(false);
+        $quote->method('getCustomerEmail')->willReturn('jan@example.com');
+        $this->quoteFactory->method('create')->willReturn($quote);
+        $this->quoteResource->expects($this->once())->method('load')->with($quote, 17, null);
+        $created = $this->createOrder(6, Order::STATE_NEW);
+        $this->quoteManagement->expects($this->once())->method('submit')->with($quote)->willReturn($created);
+
+        $this->assertTrue($this->createProcessor()->processPush($this->createPushRequest('490')));
+    }
+
     public function testAFailedGroupTransactionWithoutOrderOrQuoteCancelsNothing(): void
     {
         $missing = $this->createOrder(null, Order::STATE_NEW);

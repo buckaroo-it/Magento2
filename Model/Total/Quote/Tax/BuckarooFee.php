@@ -171,7 +171,7 @@ class BuckarooFee extends CommonTaxCollector
         }
         $orderId = $quote->getReservedOrderId();
 
-        if ($this->groupTransaction->getAlreadyPaid($orderId) > 0) {
+        if ($this->groupTransaction->getAlreadyPaid($orderId, (int)$quote->getId()) > 0) {
             return $this;
         }
 

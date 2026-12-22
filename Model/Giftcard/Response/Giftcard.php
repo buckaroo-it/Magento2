@@ -164,7 +164,7 @@ class Giftcard implements ResetAfterRequestInterface
      */
     protected function saveGroupTransaction()
     {
-        $this->groupTransaction->saveGroupTransaction($this->response->data());
+        $this->groupTransaction->saveGroupTransaction($this->response->data(), (int)$this->quote->getId());
     }
 
     /**
@@ -285,7 +285,8 @@ class Giftcard implements ResetAfterRequestInterface
     public function getAlreadyPaid(): float
     {
         return $this->groupTransaction->getGroupTransactionAmount(
-            $this->quote->getReservedOrderId()
+            $this->quote->getReservedOrderId(),
+            (int)$this->quote->getId()
         );
     }
 

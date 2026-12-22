@@ -26,6 +26,7 @@ use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
 use Magento\Framework\Stdlib\DateTime\DateTime;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -214,7 +215,7 @@ class PaymentGroupTransactionTest extends TestCase
             'Currency'        => 'EUR',
             'AmountDebit'     => '12.5',
             'Status'          => ['Code' => ['Code' => 190]],
-        ]);
+        ], 7);
 
         $this->assertSame($new, $result);
         $this->assertSame([
@@ -227,6 +228,7 @@ class PaymentGroupTransactionTest extends TestCase
             'type'               => 'partialpayment',
             'status'             => 190,
             'created_at'         => '2026-11-25 10:00:00',
+            'quote_id'           => 7,
         ], $new->getData());
     }
 
@@ -271,7 +273,17 @@ class PaymentGroupTransactionTest extends TestCase
         $this->modelCollection([], $this->transaction([]), $new);
         $this->resource->expects($this->once())->method('save')->with($this->identicalTo($new));
 
-        $result = $this->helper->createGroupTransaction('000000042', 'KEY4', 'vvvgiftcard', 'EUR', 7.5, 190, 'GROUP3');
+        $result = $this->helper->createGroupTransaction(
+            '000000042',
+            'KEY4',
+            'vvvgiftcard',
+            'EUR',
+            7.5,
+            190,
+            'GROUP3',
+            'partialpayment',
+            7
+        );
 
         $this->assertSame($new, $result);
         $this->assertSame([
@@ -284,6 +296,7 @@ class PaymentGroupTransactionTest extends TestCase
             'type'               => 'partialpayment',
             'status'             => 190,
             'created_at'         => '2026-11-25 10:00:00',
+            'quote_id'           => 7,
         ], $new->getData());
     }
 
@@ -324,6 +337,103 @@ class PaymentGroupTransactionTest extends TestCase
         $this->collectionFactory->expects($this->never())->method('create');
 
         $this->assertNull($this->helper->getGroupTransactionOriginalTransactionKey(null));
+    }
+
+    /**
+     * Every read that a cart uses is limited to the part-payments that cart made
+     */
+    #[DataProvider('cartReadProvider')]
+    public function testReadsForACartOnlySeeThePartPaymentsOfThatCart(string $read, ?int $quoteId): void
+    {
+        $this->modelCollection([$this->transaction(['amount' => '25.00', 'refunded_amount' => null, 'status' => '190'])]);
+
+        $this->helper->$read('000000042', $quoteId);
+
+        $cartFilters = array_filter($this->filters, static fn(array $filter): bool => $filter[0] === 'quote_id');
+        $this->assertSame($quoteId === null ? [] : [['quote_id', ['eq' => $quoteId]]], array_values($cartFilters));
+    }
+
+    public static function cartReadProvider(): array
+    {
+        $cases = [];
+        foreach ([
+            'getGroupTransactionItems',
+            'isGroupTransaction',
+            'getAlreadyPaid',
+            'getGroupTransactionAmount',
+            'getGroupTransactionItemsNotRefunded',
+        ] as $read) {
+            $cases["$read of a cart"] = [$read, 7];
+            $cases["$read of an order"] = [$read, null];
+        }
+
+        return $cases;
+    }
+
+    /**
+     * A cart that is not saved yet (id 0) has no part-payments; it must not read those of every cart
+     */
+    public function testUnsavedCartIsFilteredToo(): void
+    {
+        $this->modelCollection([]);
+
+        $this->helper->getAlreadyPaid('000000042', 0);
+
+        $this->assertContains(['quote_id', ['eq' => 0]], $this->filters);
+    }
+
+    public function testOriginalTransactionKeyOfACart(): void
+    {
+        $collection = $this->collection([], $this->transaction(['relatedtransaction' => 'GROUP9']));
+        $collection->method('setOrder')->willReturnSelf();
+        $this->collectionFactory->method('create')->willReturn($collection);
+
+        $this->assertSame('GROUP9', $this->helper->getGroupTransactionOriginalTransactionKey('000000042', 7));
+        $this->assertContains(['quote_id', ['eq' => 7]], $this->filters);
+    }
+
+    #[DataProvider('otherCartProvider')]
+    public function testPartPaymentsOfAnotherCart(array $rows, bool $expected): void
+    {
+        $this->modelCollection(array_map(fn(array $row) => $this->transaction($row + ['status' => '190']), $rows));
+
+        $this->assertSame($expected, $this->helper->hasPartPaymentsOfAnotherCart('000000042', 7));
+    }
+
+    public static function otherCartProvider(): array
+    {
+        return [
+            'none'                    => [[], false],
+            'own'                     => [[['amount' => '5', 'quote_id' => '7']], false],
+            'of another cart'         => [[['amount' => '5', 'quote_id' => '8']], true],
+            'own and of another cart' => [[['amount' => '5', 'quote_id' => '7'], ['amount' => '5', 'quote_id' => '8']], true],
+            'cart not known'          => [[['amount' => '5', 'quote_id' => null]], true],
+            'refunded'                => [[['amount' => '5', 'refunded_amount' => '5', 'quote_id' => '8']], false],
+        ];
+    }
+
+    #[DataProvider('cartOfPartPaymentsProvider')]
+    public function testCartOfPartPayments(array $quoteIds, ?int $expected): void
+    {
+        $this->modelCollection(array_map(fn($id) => $this->transaction(['quote_id' => $id]), $quoteIds));
+
+        $this->assertSame($expected, $this->helper->getCartOfPartPayments('000000042'));
+    }
+
+    public static function cartOfPartPaymentsProvider(): array
+    {
+        return [
+            'no part-payments'  => [[], null],
+            'cart not known'    => [[null], null],
+            'first known cart'  => [[null, '7', '8'], 7],
+        ];
+    }
+
+    public function testPartPaymentsAreMovedToACart(): void
+    {
+        $this->resource->expects($this->once())->method('updateQuoteId')->with('000000042-1', 9)->willReturn(2);
+
+        $this->helper->moveToCart('000000042-1', 9);
     }
 
     public function testItemsNotRefundedAreReindexed(): void

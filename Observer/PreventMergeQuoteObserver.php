@@ -45,7 +45,10 @@ class PreventMergeQuoteObserver implements \Magento\Framework\Event\ObserverInte
     {
         $quote = $observer->getEvent()->getQuote();
 
-        $isGroupTransaction = $this->groupTransaction->isGroupTransaction($quote->getReservedOrderId());
+        $isGroupTransaction = $this->groupTransaction->isGroupTransaction(
+            $quote->getReservedOrderId(),
+            (int)$quote->getId()
+        );
 
         $sourceQuote = $observer->getEvent()->getData('source');
 

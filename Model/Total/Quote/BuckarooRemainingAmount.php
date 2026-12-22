@@ -62,7 +62,7 @@ class BuckarooRemainingAmount extends AbstractTotal
     {
         $orderId = $quote->getReservedOrderId();
 
-        $alreadyPaid = $this->groupTransaction->getAlreadyPaid($orderId);
+        $alreadyPaid = $this->groupTransaction->getAlreadyPaid($orderId, (int)$quote->getId());
 
         // If no order ID is set or nothing has been paid, return zero for remaining amount.
         if (!$orderId || $alreadyPaid <= 0) {

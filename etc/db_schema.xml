@@ -62,9 +62,13 @@
         <column xsi:type="text" name="status" nullable="false" comment="Status"/>
         <column xsi:type="text" name="refunded_amount" nullable="true" comment="RefundedAmount"/>
         <column xsi:type="timestamp" name="created_at" comment="Created At"/>
+        <column xsi:type="int" name="quote_id" unsigned="true" nullable="true" identity="false" comment="Quote ID of the cart that made the payment"/>
         <constraint xsi:type="primary" referenceId="PRIMARY">
             <column name="entity_id"/>
         </constraint>
+        <index referenceId="BUCKAROO_MAGENTO2_GROUP_TRANSACTION_QUOTE_ID" indexType="btree">
+            <column name="quote_id"/>
+        </index>
     </table>
 
     <table name="sales_order">

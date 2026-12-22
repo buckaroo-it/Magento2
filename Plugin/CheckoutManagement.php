@@ -88,7 +88,7 @@ if (class_exists('\Mageplaza\Osc\Model\CheckoutManagement')) {
         {
             $groupTransaction = $this->paymentGroupTransaction;
 
-            return $groupTransaction->getAlreadyPaid($quote->getReservedOrderId());
+            return $groupTransaction->getAlreadyPaid($quote->getReservedOrderId(), (int)$quote->getId());
         }
     }
 

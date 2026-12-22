@@ -94,8 +94,8 @@ class VoucherOrderCoverageGuardTest extends TestCase
     private function createGuard(float $alreadyPaid, array $serviceCodes): VoucherOrderCoverageGuard
     {
         $groupTransaction = $this->createMock(PaymentGroupTransaction::class);
-        $groupTransaction->method('getAlreadyPaid')->with('000000042')->willReturn($alreadyPaid);
-        $groupTransaction->method('getGroupTransactionItems')->with('000000042')->willReturn(
+        $groupTransaction->method('getAlreadyPaid')->with('000000042', 7)->willReturn($alreadyPaid);
+        $groupTransaction->method('getGroupTransactionItems')->with('000000042', 7)->willReturn(
             array_map(function (string $serviceCode) {
                 return new DataObject(['servicecode' => $serviceCode]);
             }, $serviceCodes)
@@ -116,6 +116,7 @@ class VoucherOrderCoverageGuardTest extends TestCase
         $order->method('getPayment')->willReturn($payment);
         $order->method('getIncrementId')->willReturn('000000042');
         $order->method('getGrandTotal')->willReturn($grandTotal);
+        $order->setData('quote_id', '7');
 
         return new Observer(['event' => new Event(['order' => $order, 'quote' => $quote])]);
     }

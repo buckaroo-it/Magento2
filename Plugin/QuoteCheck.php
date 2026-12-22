@@ -24,6 +24,9 @@ use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Message\ManagerInterface;
 use Magento\Quote\Model\Quote;
 
+/**
+ * @SuppressWarnings(PHPMD.CookieAndSessionMisuse)
+ */
 class QuoteCheck
 {
     /**
@@ -114,7 +117,7 @@ class QuoteCheck
      */
     private function getAlreadyPaid(Quote $quote): float
     {
-        return $this->groupTransaction->getAlreadyPaid($quote->getReservedOrderId());
+        return $this->groupTransaction->getAlreadyPaid($quote->getReservedOrderId(), (int)$quote->getId());
     }
 
     /**

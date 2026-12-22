@@ -346,7 +346,7 @@ class GroupTransactionPushProcessor implements PushProcessorInterface
     }
 
     /**
-     * Get quote by increment/reserved order id
+     * Get the quote that made the part-payments, or else the one with the reserved order id
      *
      * @param string $reservedOrderId
      *
@@ -355,8 +355,12 @@ class GroupTransactionPushProcessor implements PushProcessorInterface
     protected function getQuoteByReservedOrderId(string $reservedOrderId): ?Quote
     {
         $quote = $this->quoteFactory->create();
-
-        $this->quoteResource->load($quote, $reservedOrderId, 'reserved_order_id');
+        $quoteId = $this->groupTransaction->getCartOfPartPayments($reservedOrderId);
+        if ($quoteId !== null) {
+            $this->quoteResource->load($quote, $quoteId);
+        } else {
+            $this->quoteResource->load($quote, $reservedOrderId, 'reserved_order_id');
+        }
         if (!$quote->isEmpty()) {
             return $quote;
         }

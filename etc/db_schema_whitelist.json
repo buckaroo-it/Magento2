@@ -36,5 +36,13 @@
             "BUCKAROO_MAGENTO2_SECOND_CREATED_AT": true,
             "BUCKAROO_MAGENTO2_SECOND_STORE_ID": true
         }
+    },
+    "buckaroo_magento2_group_transaction": {
+        "column": {
+            "quote_id": true
+        },
+        "index": {
+            "BUCKAROO_MAGENTO2_GROUP_TRANSACTION_QUOTE_ID": true
+        }
     }
 }

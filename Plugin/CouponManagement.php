@@ -104,6 +104,6 @@ class CouponManagement
     {
          /** @var  \Magento\Quote\Model\Quote $quote */
          $quote = $this->quoteRepository->getActive($cartId);
-        return $this->groupTransaction->getAlreadyPaid($quote->getReservedOrderId()) > 0;
+        return $this->groupTransaction->getAlreadyPaid($quote->getReservedOrderId(), (int)$quote->getId()) > 0;
     }
 }

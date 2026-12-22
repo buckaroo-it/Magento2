@@ -642,6 +642,10 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
             }
         );
 
+        // What was paid under the number from the earlier cart continues with the restored cart
+        $groupTransaction = $this->createMock(\Buckaroo\Magento2\Helper\PaymentGroupTransaction::class);
+        $groupTransaction->expects($this->once())->method('moveToCart')->with('000000001-1', 999);
+
         $instance = $this->getInstance([
             'secondChanceCollectionFactory' => $collectionFactory,
             'orderFactory' => $this->orderFactory,
@@ -649,6 +653,7 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
             'checkoutSession' => $this->checkoutSession,
             'cartRepository' => $cartRepository,
             'quoteCollectionFactory' => $quoteCollectionFactory,
+            'groupTransaction' => $groupTransaction,
             'resource' => $this->getClaimingResource(),
             'logging' => $this->logging,
         ]);

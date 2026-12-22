@@ -108,7 +108,7 @@ class BuckarooFee extends AbstractTotal
         $orderId = $quote->getReservedOrderId();
 
         // Check if already paid amount is affecting the calculation
-        if ($this->groupTransaction->getAlreadyPaid($orderId) > 0) {
+        if ($this->groupTransaction->getAlreadyPaid($orderId, (int)$quote->getId()) > 0) {
             return $this;
         }
 

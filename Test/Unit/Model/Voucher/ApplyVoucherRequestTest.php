@@ -52,7 +52,7 @@ class ApplyVoucherRequestTest extends TestCase
         $currency->method('getBaseCurrencyCode')->willReturn('EUR');
 
         $quote = $this->getMockBuilder(Quote::class)->disableOriginalConstructor()
-            ->onlyMethods(['getCurrency', 'getStoreId', 'getReservedOrderId'])
+            ->onlyMethods(['getCurrency', 'getStoreId', 'getReservedOrderId', 'reserveOrderId'])
             ->getMock();
         $quote->method('getCurrency')->willReturn($currency);
         $quote->method('getStoreId')->willReturn('3');
@@ -228,7 +228,7 @@ class ApplyVoucherRequestTest extends TestCase
         $currency->method('getQuoteCurrencyCode')->willReturn('PLN');
 
         $quote = $this->getMockBuilder(Quote::class)->disableOriginalConstructor()
-            ->onlyMethods(['getCurrency', 'getStoreId', 'getReservedOrderId'])
+            ->onlyMethods(['getCurrency', 'getStoreId', 'getReservedOrderId', 'reserveOrderId'])
             ->getMock();
         $quote->method('getCurrency')->willReturn($currency);
         $quote->method('getStoreId')->willReturn(3);

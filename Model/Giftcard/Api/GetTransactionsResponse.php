@@ -130,7 +130,8 @@ class GetTransactionsResponse extends DataObject implements GetTransactionsRespo
     public function getAlreadyPaid(): float
     {
         return $this->groupTransaction->getGroupTransactionAmount(
-            $this->quote->getReservedOrderId()
+            $this->quote->getReservedOrderId(),
+            (int)$this->quote->getId()
         );
     }
 
@@ -143,7 +144,8 @@ class GetTransactionsResponse extends DataObject implements GetTransactionsRespo
     {
         return $this->formatFound(
             $this->groupTransaction->getActiveItemsWithName(
-                $this->quote->getReservedOrderId()
+                $this->quote->getReservedOrderId(),
+                (int)$this->quote->getId()
             )
         );
     }

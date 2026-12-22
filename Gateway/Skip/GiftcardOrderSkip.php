@@ -45,7 +45,10 @@ class GiftcardOrderSkip implements SkipCommandInterface
     {
         $paymentDO = SubjectReader::readPayment($commandSubject);
         $order = $paymentDO->getPayment()->getOrder();
-        $alreadyPaid = (float)$this->paymentGroupTransaction->getAlreadyPaid($order->getIncrementId());
+        $alreadyPaid = (float)$this->paymentGroupTransaction->getAlreadyPaid(
+            $order->getIncrementId(),
+            (int)$order->getQuoteId()
+        );
 
         if ($alreadyPaid <= 0) {
             return false;

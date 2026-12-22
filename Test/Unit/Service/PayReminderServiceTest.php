@@ -38,8 +38,8 @@ class PayReminderServiceTest extends BaseTest
         $instance = $this->getInstance();
 
         $this->paymentGroupTransactionMock->method('getAlreadyPaid')->willReturnMap([
-            ['100000001', 30.0],
-            ['100000002', 0.0],
+            ['100000001', null, 30.0],
+            ['100000002', null, 0.0],
         ]);
 
         $orderA = $this->getFakeMock(Order::class)->onlyMethods([])->getMock();

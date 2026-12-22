@@ -22,6 +22,7 @@ use Buckaroo\Magento2\Model\ResourceModel\GroupTransaction\CollectionFactory as 
 use Magento\Framework\App\Helper\AbstractHelper;
 use Magento\Framework\App\Helper\Context;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\Data\Collection\AbstractDb;
 use Magento\Framework\Stdlib\DateTime\DateTime;
 
 class PaymentGroupTransaction extends AbstractHelper
@@ -119,12 +120,13 @@ class PaymentGroupTransaction extends AbstractHelper
      *
      * Checks for existing transaction to prevent duplicates from multiple push notifications.
      *
-     * @param array $response
+     * @param array    $response
+     * @param int|null $quoteId The cart that made the payment
      *
      * @return mixed
      * @throws \Exception
      */
-    public function saveGroupTransaction($response)
+    public function saveGroupTransaction($response, ?int $quoteId = null)
     {
         $this->logger->addDebug(sprintf(
             '[GROUP_TRANSACTION] | [Helper] | [%s:%s] - Save group transaction in database | response: %s',
@@ -158,6 +160,7 @@ class PaymentGroupTransaction extends AbstractHelper
         $data['type'] = $response['RelatedTransactions'][0]['RelationType'] ?? null;
         $data['status'] = $response['Status']['Code']['Code'];
         $data['created_at'] = $this->dateTime->gmtDate();
+        $data['quote_id'] = $quoteId;
         $groupTransaction->setData($data);
 
         $this->logger->addDebug(sprintf(
@@ -187,6 +190,7 @@ class PaymentGroupTransaction extends AbstractHelper
      * @param int $statusCode Buckaroo status code
      * @param string|null $relatedTransaction Related transaction key for group transactions
      * @param string $relationType Relation type (e.g., 'partialpayment')
+     * @param int|null $quoteId The cart that made the payment
      *
      * @return GroupTransaction
      * @throws \Exception
@@ -199,7 +203,8 @@ class PaymentGroupTransaction extends AbstractHelper
         float $amount,
         int $statusCode,
         ?string $relatedTransaction = null,
-        string $relationType = 'partialpayment'
+        string $relationType = 'partialpayment',
+        ?int $quoteId = null
     ): GroupTransaction {
         // Check for duplicates
         $existingTransaction = $this->getGroupTransactionByTrxId($transactionId);
@@ -224,7 +229,8 @@ class PaymentGroupTransaction extends AbstractHelper
             'amount' => number_format($amount, 2, '.', ''),
             'type' => $relationType,
             'status' => $statusCode,
-            'created_at' => $this->dateTime->gmtDate()
+            'created_at' => $this->dateTime->gmtDate(),
+            'quote_id' => $quoteId
         ]);
 
         $this->logger->addDebug(sprintf(
@@ -262,13 +268,14 @@ class PaymentGroupTransaction extends AbstractHelper
     /**
      * Check if is group transaction the order
      *
-     * @param string|int $orderId
+     * @param string|int|null $orderId
+     * @param int|null        $quoteId Only the part-payments this cart made; null for those of every cart
      *
      * @return bool
      */
-    public function isGroupTransaction($orderId)
+    public function isGroupTransaction($orderId, ?int $quoteId = null)
     {
-        $groupTransactions = $this->getGroupTransactionItems($orderId);
+        $groupTransactions = $this->getGroupTransactionItems($orderId, $quoteId);
         return is_array($groupTransactions) && count($groupTransactions) > 0;
     }
 
@@ -288,11 +295,12 @@ class PaymentGroupTransaction extends AbstractHelper
     /**
      * Retrieves the group transaction items for a given order ID.
      *
-     * @param string|int $orderId
+     * @param string|int|null $orderId
+     * @param int|null        $quoteId Only the part-payments this cart made; null for those of every cart
      *
      * @return array
      */
-    public function getGroupTransactionItems($orderId)
+    public function getGroupTransactionItems($orderId, ?int $quoteId = null)
     {
         $collection = $this->groupTransactionFactory->create()
             ->getCollection()
@@ -304,6 +312,7 @@ class PaymentGroupTransaction extends AbstractHelper
                 'status',
                 ['eq' => '190']
             );
+        $this->filterByCart($collection, $quoteId);
         $items = array_values($collection->getItems());
 
         return array_filter($items, function ($item) {
@@ -348,28 +357,30 @@ class PaymentGroupTransaction extends AbstractHelper
      * Get already paid amount from db
      *
      * @param string|int|null $orderId
+     * @param int|null        $quoteId Only the part-payments this cart made; null for those of every cart
      *
      * @return float
      */
-    public function getAlreadyPaid($orderId)
+    public function getAlreadyPaid($orderId, ?int $quoteId = null)
     {
         if ($orderId === null) {
             return 0;
         }
-        return $this->getGroupTransactionAmount($orderId);
+        return $this->getGroupTransactionAmount($orderId, $quoteId);
     }
 
     /**
      * Calculates the total amount of group transactions for a given order ID.
      *
-     * @param string|int $orderId
+     * @param string|int|null $orderId
+     * @param int|null        $quoteId Only the part-payments this cart made; null for those of every cart
      *
      * @return float|int
      */
-    public function getGroupTransactionAmount($orderId)
+    public function getGroupTransactionAmount($orderId, ?int $quoteId = null)
     {
         $total = 0;
-        foreach ($this->getGroupTransactionItems($orderId) as $value) {
+        foreach ($this->getGroupTransactionItems($orderId, $quoteId) as $value) {
             if ($value['status'] == '190') {
                 $total += (float)$value['amount'] - (float)$value['refunded_amount'];
             }
@@ -380,16 +391,18 @@ class PaymentGroupTransaction extends AbstractHelper
     /**
      * Get last transaction from group transaction filter by order
      *
-     * @param string|int $orderId
+     * @param string|int|null $orderId
+     * @param int|null        $quoteId Only the part-payments this cart made; null for those of every cart
      *
      * @return string|null
      */
-    public function getGroupTransactionOriginalTransactionKey($orderId): ?string
+    public function getGroupTransactionOriginalTransactionKey($orderId, ?int $quoteId = null): ?string
     {
         if ($orderId === null) {
             return null;
         }
         $collection = $this->grTrCollectionFactory->create();
+        $this->filterByCart($collection, $quoteId);
         $groupTransaction = $collection
             ->addFieldToFilter(
                 'order_id',
@@ -410,17 +423,19 @@ class PaymentGroupTransaction extends AbstractHelper
     /**
      * Retrieves the group transaction items that have not been refunded for a given order ID.
      *
-     * @param string|int $orderId
+     * @param string|int      $orderId
+     * @param int|null        $quoteId Only the part-payments this cart made; null for those of every cart
      *
      * @return array
      */
-    public function getGroupTransactionItemsNotRefunded($orderId)
+    public function getGroupTransactionItemsNotRefunded($orderId, ?int $quoteId = null)
     {
         $collection = $this->groupTransactionFactory->create()
             ->getCollection()
             ->addFieldToFilter('order_id', $orderId)
             ->addFieldToFilter('status', '190')
             ->addFieldToFilter('refunded_amount', ['null' => true]);
+        $this->filterByCart($collection, $quoteId);
         return array_values($collection->getItems());
     }
 
@@ -459,16 +474,18 @@ class PaymentGroupTransaction extends AbstractHelper
      * Get successful group transactions for orderId with giftcard label
      *
      * @param string|null $orderId
+     * @param int|null    $quoteId Only the part-payments this cart made; null for those of every cart
      *
      * @return GroupTransaction[]
      */
-    public function getActiveItemsWithName($orderId)
+    public function getActiveItemsWithName($orderId, ?int $quoteId = null)
     {
         if ($orderId === null) {
             return [];
         }
 
         $collection = $this->grTrCollectionFactory->create();
+        $this->filterByCart($collection, $quoteId);
         $collection
             ->addFieldToFilter(
                 'order_id',
@@ -509,6 +526,71 @@ class PaymentGroupTransaction extends AbstractHelper
                 ['buckaroo_magento2_giftcard.label']
             );
         return $collection->getFirstItem();
+    }
+
+    /**
+     * Whether another cart has part-payments under the reserved order number
+     *
+     * @param string $orderId
+     * @param int    $quoteId
+     *
+     * @return bool
+     */
+    public function hasPartPaymentsOfAnotherCart(string $orderId, int $quoteId): bool
+    {
+        foreach ($this->getGroupTransactionItems($orderId) as $item) {
+            if ((int)$item['quote_id'] !== $quoteId) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The cart that made the part-payments under a reserved order number
+     *
+     * @param string $orderId
+     *
+     * @return int|null
+     */
+    public function getCartOfPartPayments(string $orderId): ?int
+    {
+        foreach ($this->getAllGroupTransactionItems($orderId) as $item) {
+            if ((int)$item['quote_id'] > 0) {
+                return (int)$item['quote_id'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Hand the part-payments under a reserved order number to the cart that continues the order
+     *
+     * @param string $orderId
+     * @param int    $quoteId
+     *
+     * @return void
+     */
+    public function moveToCart(string $orderId, int $quoteId): void
+    {
+        $this->resourceModel->updateQuoteId($orderId, $quoteId);
+    }
+
+    /**
+     * Limit a collection to the part-payments of one cart
+     *
+     * @param AbstractDb $collection
+     * @param int|null   $quoteId
+     *
+     * @return void
+     */
+    private function filterByCart(AbstractDb $collection, ?int $quoteId): void
+    {
+        if ($quoteId !== null) {
+            $collection->addFieldToFilter('quote_id', ['eq' => $quoteId]);
+        }
     }
 
     /**

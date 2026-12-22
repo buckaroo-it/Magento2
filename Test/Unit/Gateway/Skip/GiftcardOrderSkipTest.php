@@ -48,6 +48,7 @@ class GiftcardOrderSkipTest extends TestCase
         $order = $this->createMock(Order::class);
         $order->method('getIncrementId')->willReturn('000000123');
         $order->method('getGrandTotal')->willReturn($grandTotal);
+        $order->method('getQuoteId')->willReturn('7');
 
         $payment = $this->createMock(Payment::class);
         $payment->method('getOrder')->willReturn($order);
@@ -56,7 +57,7 @@ class GiftcardOrderSkipTest extends TestCase
         $paymentDO->method('getPayment')->willReturn($payment);
 
         $groupTransaction = $this->createMock(PaymentGroupTransaction::class);
-        $groupTransaction->method('getAlreadyPaid')->with('000000123')->willReturn($alreadyPaid);
+        $groupTransaction->method('getAlreadyPaid')->with('000000123', 7)->willReturn($alreadyPaid);
 
         $skip = new GiftcardOrderSkip($groupTransaction);
 

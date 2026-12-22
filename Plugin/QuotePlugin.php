@@ -16,10 +16,16 @@ namespace Buckaroo\Magento2\Plugin;
 
 use Buckaroo\Magento2\Helper\PaymentGroupTransaction;
 use Closure;
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Quote\Model\Quote;
 
 class QuotePlugin
 {
+    /**
+     * How many new numbers are tried when a new number has part-payments of another cart
+     */
+    private const NEW_NUMBER_ATTEMPTS = 10;
+
     /**
      * @var PaymentGroupTransaction
      */
@@ -39,8 +45,13 @@ class QuotePlugin
     /**
      * Around plugin for reserveOrderId method.
      *
+     * Part-payments (giftcards, vouchers) are stored under the reserved order number of the cart that
+     * made them. That cart keeps its number; any other cart that has the number gets a new one.
+     *
      * @param Quote   $subject
      * @param Closure $proceed
+     *
+     * @throws LocalizedException
      *
      * @return Quote
      */
@@ -48,17 +59,45 @@ class QuotePlugin
     {
         $reservedOrderId = $subject->getReservedOrderId();
 
-        // Preserve group transaction order IDs
-        if ($this->groupTransaction->isGroupTransaction($reservedOrderId)) {
-            return $subject;
+        if (!$this->hasNumberOfAnotherCart($subject)) {
+            // Preserve group transaction order IDs
+            if ($this->groupTransaction->isGroupTransaction($reservedOrderId, (int)$subject->getId())) {
+                return $subject;
+            }
+
+            // Preserve second chance order IDs (contain hyphen suffix like "000000230-1")
+            // These are set when customer clicks second chance email link
+            if ($reservedOrderId && strpos($reservedOrderId, '-') !== false) {
+                return $subject;
+            }
+
+            $proceed();
         }
 
-        // Preserve second chance order IDs (contain hyphen suffix like "000000230-1")
-        // These are set when customer clicks second chance email link
-        if ($reservedOrderId && strpos($reservedOrderId, '-') !== false) {
-            return $subject;
+        $attempts = 0;
+        while ($this->hasNumberOfAnotherCart($subject)) {
+            if ($attempts++ === self::NEW_NUMBER_ATTEMPTS) {
+                throw new LocalizedException(__('The order number could not be reserved. Please try again.'));
+            }
+            $subject->setReservedOrderId(null);
+            $proceed();
         }
 
-        return $proceed();
+        return $subject;
+    }
+
+    /**
+     * Whether the reserved order number of the cart has part-payments that another cart made
+     *
+     * @param Quote $quote
+     *
+     * @return bool
+     */
+    private function hasNumberOfAnotherCart(Quote $quote): bool
+    {
+        $reservedOrderId = (string)$quote->getReservedOrderId();
+
+        return $reservedOrderId !== ''
+            && $this->groupTransaction->hasPartPaymentsOfAnotherCart($reservedOrderId, (int)$quote->getId());
     }
 }

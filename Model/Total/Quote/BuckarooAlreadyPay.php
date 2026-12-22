@@ -94,7 +94,7 @@ class BuckarooAlreadyPay extends AbstractTotal
 
         if ($orderId) {
             try {
-                $items = $this->groupTransaction->getGroupTransactionItemsNotRefunded($orderId);
+                $items = $this->groupTransaction->getGroupTransactionItemsNotRefunded($orderId, (int)$quote->getId());
 
                 foreach ($items as $giftcard) {
                     $label = $this->getPartialPaymentMethods()->getLabel($giftcard['servicecode']);
@@ -110,7 +110,7 @@ class BuckarooAlreadyPay extends AbstractTotal
                     }
                 }
 
-                $alreadyPaid = $this->groupTransaction->getAlreadyPaid($orderId);
+                $alreadyPaid = $this->groupTransaction->getAlreadyPaid($orderId, (int)$quote->getId());
 
                 // Fallback: If no group transactions exist, check if this is a single giftcard payment
                 if (empty($customTitle)) {

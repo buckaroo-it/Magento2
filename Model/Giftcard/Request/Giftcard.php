@@ -272,7 +272,10 @@ class Giftcard implements GiftcardInterface
     protected function getBody()
     {
         $incrementId = $this->getIncrementId();
-        $originalTransactionKey = $this->groupTransaction->getGroupTransactionOriginalTransactionKey($incrementId);
+        $originalTransactionKey = $this->groupTransaction->getGroupTransactionOriginalTransactionKey(
+            $incrementId,
+            (int)$this->quote->getId()
+        );
         if ($originalTransactionKey !== null) {
             $this->action = 'PayRemainder';
         }
@@ -317,11 +320,15 @@ class Giftcard implements GiftcardInterface
     {
         /**@var Quote */
         $quote = $this->quote;
-        if ($quote->getReservedOrderId() !== null) {
-            return $quote->getReservedOrderId();
-        }
+        $previousOrderId = $quote->getReservedOrderId();
         $quote->reserveOrderId();
-        $this->cartRepository->save($quote);
+        if ($previousOrderId === null) {
+            // Checks the new number: it is replaced when an order already has it
+            $quote->reserveOrderId();
+        }
+        if ($quote->getReservedOrderId() !== $previousOrderId) {
+            $this->cartRepository->save($quote);
+        }
         return $quote->getReservedOrderId();
     }
 

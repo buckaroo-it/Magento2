@@ -83,7 +83,7 @@ class AvailableBasedOnGiftcardPartialPaymentValidator extends AbstractValidator
 
         $orderId = $quote->getReservedOrderId();
         if ($orderId) {
-            $alreadyPaid = $this->paymentGroupTransaction->getAlreadyPaid($orderId);
+            $alreadyPaid = $this->paymentGroupTransaction->getAlreadyPaid($orderId, (int)$quote->getId());
             if ($alreadyPaid > 0) {
                 $isValid = false;
             }
