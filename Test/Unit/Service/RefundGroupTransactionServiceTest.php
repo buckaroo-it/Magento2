@@ -253,6 +253,15 @@ class RefundGroupTransactionServiceTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->assertTrue($buildSubject['response']['group_transaction_refund_complete']);
     }
 
+    public function testAnOrderHasGroupTransactionsWhenItsCartMadePartPayments(): void
+    {
+        $this->paymentGroupTransaction->expects($this->exactly(2))->method('getItemsOfOrder')->with('000000077', 7)
+            ->willReturnOnConsecutiveCalls([['amount' => 10.0]], []);
+
+        $this->assertTrue($this->service->hasGroupTransactions('000000077', 7));
+        $this->assertFalse($this->service->hasGroupTransactions('000000077', 7));
+    }
+
     /**
      * Only what the cart of the order paid is refunded, on that part-payment and on the other payment
      */

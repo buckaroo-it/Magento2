@@ -144,7 +144,10 @@ class AdminInfo extends ConfigurableInfo
         $result = [];
 
         if ($this->getInfo()->getOrder() && $this->getInfo()->getOrder()->getIncrementId()) {
-            $items = $this->groupTransaction->getGroupTransactionItems($this->getInfo()->getOrder()->getIncrementId());
+            $items = $this->groupTransaction->getItemsOfOrder(
+                (string)$this->getInfo()->getOrder()->getIncrementId(),
+                (int)$this->getInfo()->getOrder()->getQuoteId()
+            );
             foreach ($items as $giftcard) {
                 $partialPayment = $this->getPartialPaymentMethods()->find($giftcard['servicecode']);
                 if ($partialPayment !== null) {
@@ -252,7 +255,10 @@ class AdminInfo extends ConfigurableInfo
             return $result;
         }
 
-        $items = $this->groupTransaction->getGroupTransactionItems($this->getInfo()->getOrder()->getIncrementId());
+        $items = $this->groupTransaction->getItemsOfOrder(
+            (string)$this->getInfo()->getOrder()->getIncrementId(),
+            (int)$this->getInfo()->getOrder()->getQuoteId()
+        );
 
         foreach ($items as $item) {
             $servicecode = $item['servicecode'];

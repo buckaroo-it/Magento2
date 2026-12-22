@@ -111,9 +111,10 @@ class ConvertToCsvTest extends TestCase
 
         $order = $this->createMock(OrderInterface::class);
         $order->method('getIncrementId')->willReturn('000000011');
+        $order->method('getQuoteId')->willReturn(7);
         $this->orderRepository->expects($this->once())->method('get')->with(11)->willReturn($order);
-        $this->groupTransaction->method('getGroupTransactionItems')
-            ->with('000000011')
+        $this->groupTransaction->method('getItemsOfOrder')
+            ->with('000000011', 7)
             ->willReturn([['servicecode' => 'boekenbon']]);
 
         $this->converter->getCsvFile();

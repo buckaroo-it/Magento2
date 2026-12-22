@@ -58,6 +58,37 @@ class PaymentMethodDataBuilderTest extends AbstractDataBuilderTest
     }
 
     /**
+     * A giftcards order that its cart paid with one other method is refunded on that method
+     */
+    #[DataProvider('partPaymentsProvider')]
+    public function testAGiftcardsOrderWithoutPartPaymentsUsesTheMethodItWasPaidWith(array $items, string $expected): void
+    {
+        $this->paymentMethodInstanceMock->method('getCode')->willReturn('buckaroo_magento2_giftcards');
+        $payment = $this->createMock(\Magento\Sales\Model\Order\Payment::class);
+        $payment->method('getMethodInstance')->willReturn($this->paymentMethodInstanceMock);
+        $payment->method('getAdditionalInformation')->willReturnCallback(
+            static fn($key) => $key === 'raw_details_info' ? [['brq_transaction_method' => 'iDEAL']] : null
+        );
+        $order = $this->createMock(\Magento\Sales\Model\Order::class);
+        $order->method('getQuoteId')->willReturn('7');
+        $adapter = $this->createMock(\Buckaroo\Magento2\Gateway\Data\Order\OrderAdapter::class);
+        $adapter->method('getOrder')->willReturn($order);
+        $adapter->method('getOrderIncrementId')->willReturn('300000001');
+        $paymentDO = $this->createMock(\Magento\Payment\Gateway\Data\PaymentDataObjectInterface::class);
+        $paymentDO->method('getPayment')->willReturn($payment);
+        $paymentDO->method('getOrder')->willReturn($adapter);
+        $this->paymentGroupTransaction->expects($this->once())->method('getItemsOfOrder')
+            ->with('300000001', 7)->willReturn($items);
+
+        $this->assertSame(['payment_method' => $expected], $this->paymentMethodDataBuilder->build(['payment' => $paymentDO]));
+    }
+
+    public static function partPaymentsProvider(): array
+    {
+        return ['none' => [[], 'ideal'], 'a giftcard' => [[['amount' => 10.0]], 'giftcards']];
+    }
+
+    /**
      * @return array
      */
     public static function buildDataProvider(): array

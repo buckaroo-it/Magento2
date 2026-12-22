@@ -89,7 +89,8 @@ class AmountCreditDataBuilderTest extends AbstractDataBuilderTest
     public function testARefundSettledByTheGroupTransactionsSendsZeroSoTheCallIsSkipped(): void
     {
         $this->orderMock->method('getIncrementId')->willReturn('300000021');
-        $this->refundGroupServiceMock->method('hasGroupTransactions')->willReturn(true);
+        $this->orderMock->method('getQuoteId')->willReturn('7');
+        $this->refundGroupServiceMock->method('hasGroupTransactions')->with('300000021', 7)->willReturn(true);
         $this->refundGroupServiceMock->method('refundGroupTransactions')->willReturnCallback(
             function (array &$buildSubject) {
                 $buildSubject['response']['group_transaction_refund_complete'] = true;

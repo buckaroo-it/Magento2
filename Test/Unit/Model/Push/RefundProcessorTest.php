@@ -290,6 +290,28 @@ class RefundProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->assertTrue($this->invoke('handleRefundOfUnpaidPartialPayment', $instance));
     }
 
+    /**
+     * The refund is recorded, but the order was placed from another cart than the part-payment
+     */
+    public function testARefundedPartPaymentOfAnotherCartLeavesTheOrderAsItIs(): void
+    {
+        $part = $this->makePart('300000376')->setData('quote_id', 8);
+        $groupTransaction = $this->makeGroupTransaction($part, 0.0);
+        $groupTransaction->expects($this->once())->method('updateGroupTransaction');
+        $order = $this->makeOrder(false, 0.0);
+        $order->method('getQuoteId')->willReturn('7');
+        $order->expects($this->never())->method('addCommentToStatusHistory');
+        $orderManagement = $this->createMock(OrderManagementInterface::class);
+        $orderManagement->expects($this->never())->method('cancel');
+
+        $instance = $this->makeProcessor($order, 0.0, [
+            'orderManagement'  => $orderManagement,
+            'groupTransaction' => $groupTransaction,
+        ]);
+
+        $this->assertTrue($this->invoke('handleRefundOfUnpaidPartialPayment', $instance));
+    }
+
     public static function stillPaidProvider(): array
     {
         return [

@@ -176,8 +176,8 @@ class ConvertToCsv extends \Magento\Ui\Model\Export\ConvertToCsv
         $item = $document->toArray();
         $orderId = $item['entity_id'];
         $order = $this->orderRepository->get($orderId);
-        $orderIncrementId = $order->getIncrementId();
-        if ($items = $this->groupTransaction->getGroupTransactionItems($orderIncrementId)) {
+        $items = $this->groupTransaction->getItemsOfOrder((string)$order->getIncrementId(), (int)$order->getQuoteId());
+        if ($items !== []) {
             $result = [$document->getDataByKey('payment_method')];
             foreach ($items as $giftcard) {
                 $result[] = $giftcard['servicecode'];

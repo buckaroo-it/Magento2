@@ -233,6 +233,11 @@ class RefundProcessor extends DefaultProcessor
             'refunded_amount' => min($partAmount, (float)$part->getData('refunded_amount') + $refundedAmount),
         ]);
 
+        if (PaymentGroupTransaction::ofCart([$part], (int)$this->order->getQuoteId()) === []) {
+            // Recorded above; a part-payment of another cart says nothing about this order
+            return true;
+        }
+
         $stillPaid = 0.0;
         foreach ($this->groupTransaction->getItemsOfOrder(
             (string)$this->order->getIncrementId(),

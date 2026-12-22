@@ -87,7 +87,10 @@ class GiftcardTotals extends Template
 
         // Check if group transactions exist - if they do, the PaymentFee helper already displays them
         // This prevents duplicate display
-        $items = $this->groupTransaction->getGroupTransactionItems($order->getIncrementId());
+        $items = $this->groupTransaction->getItemsOfOrder(
+            (string)$order->getIncrementId(),
+            (int)$order->getQuoteId()
+        );
         if (!empty($items)) {
             // Group transactions exist - already being displayed by the standard Totals block
             return $totals;

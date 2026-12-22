@@ -77,11 +77,12 @@ class PaymentMethodDataBuilder implements BuilderInterface
      */
     private function resolveGiftCardProviderType($payment, $order): ?string
     {
-        $groupTransactionAmount = $this->paymentGroupTransaction->getGroupTransactionAmount(
-            $order->getOrderIncrementId()
+        $partPayments = $this->paymentGroupTransaction->getItemsOfOrder(
+            (string)$order->getOrderIncrementId(),
+            (int)$order->getOrder()->getQuoteId()
         );
 
-        if ($groupTransactionAmount > 0) {
+        if ($partPayments !== []) {
             return null;
         }
 
