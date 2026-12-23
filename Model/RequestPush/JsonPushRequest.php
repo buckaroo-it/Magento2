@@ -16,6 +16,7 @@ namespace Buckaroo\Magento2\Model\RequestPush;
 
 use Buckaroo\Magento2\Api\Data\PushRequestInterface;
 use Buckaroo\Magento2\Exception;
+use Buckaroo\Magento2\Model\Push\PushTransactionType;
 use Buckaroo\Magento2\Model\Validator\PushSDK as Validator;
 
 /**
@@ -96,6 +97,8 @@ class JsonPushRequest extends AbstractPushRequest implements PushRequestInterfac
                 $result = $this->request[$propertyName];
             } elseif (stripos($name, 'service') === 0) {
                 $result = $this->readServiceParameter(substr($name, strlen('service')));
+            } elseif (strcasecmp($name, 'relatedtransactionpartialpayment') === 0) {
+                $result = $this->readPartialPaymentKey();
             }
         }
         return $result;
@@ -148,6 +151,37 @@ class JsonPushRequest extends AbstractPushRequest implements PushRequestInterfac
                 && strcasecmp($service['Name'] . $parameter['Name'], $serviceAndParameter) === 0
             ) {
                 return (string)$parameter['Value'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Key of the split payment this transaction is a part of.
+     *
+     * An HTTP POST push sends it as brq_relatedtransaction_partialpayment, a JSON push as
+     * RelatedTransactions[RelationType=partialpayment].RelatedTransactionKey.
+     *
+     * Only this relation is read: the refund handling treats a JSON push without a refund relation
+     * as the answer to a refund made in Magento.
+     *
+     * @return string|null
+     */
+    private function readPartialPaymentKey(): ?string
+    {
+        // The group transaction holds the parts, it is not a part itself.
+        if ($this->getTransactionType() === PushTransactionType::BUCK_PUSH_GROUPTRANSACTION_TYPE
+            || !is_array($this->request['RelatedTransactions'] ?? null)
+        ) {
+            return null;
+        }
+
+        foreach ($this->request['RelatedTransactions'] as $related) {
+            if (isset($related['RelationType'], $related['RelatedTransactionKey'])
+                && strcasecmp((string)$related['RelationType'], 'partialpayment') === 0
+            ) {
+                return (string)$related['RelatedTransactionKey'];
             }
         }
 

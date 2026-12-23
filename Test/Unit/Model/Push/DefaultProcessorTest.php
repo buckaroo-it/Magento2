@@ -1241,6 +1241,23 @@ class DefaultProcessorTest extends \Buckaroo\Magento2\Test\BaseTest
         $this->assertTrue($this->invoke('isPartialPaymentPush', $instance));
     }
 
+    public function testAJsonPushWithARelatedPartialPaymentIsAPartOfASplitPayment(): void
+    {
+        $this->groupTransactionMock->method('getGroupTransactionByTrxId')->willReturn(new \Magento\Framework\DataObject());
+        $transaction = ['Key' => 'PART_KEY', 'Invoice' => '300000350', 'AmountDebit' => 10.0];
+        $related = [['RelationType' => 'partialpayment', 'RelatedTransactionKey' => 'GROUP_KEY']];
+
+        foreach ([[$transaction + ['RelatedTransactions' => $related], true], [$transaction, false]] as [$data, $isPart]) {
+            $instance = $this->getInstance();
+            $this->setProperty('pushRequest', new \Buckaroo\Magento2\Model\RequestPush\JsonPushRequest(
+                ['Transaction' => $data],
+                $this->createMock(\Buckaroo\Magento2\Model\Validator\PushSDK::class)
+            ), $instance);
+
+            $this->assertSame($isPart, $this->invoke('isPartialPaymentPush', $instance));
+        }
+    }
+
     public function testTheNewStatusComesFromTheStatusCodeOfThePush(): void
     {
         $order = $this->createMock(Order::class);
