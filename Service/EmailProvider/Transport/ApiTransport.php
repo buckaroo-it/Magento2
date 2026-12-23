@@ -237,7 +237,10 @@ class ApiTransport implements TransportInterface
     private function parseJsonResponse($response): array
     {
         try {
-            return $this->json->unserialize($response);
+            $data = $this->json->unserialize($response);
+
+            // The email is accepted, also when the answer is a single value such as "OK"
+            return is_array($data) ? $data : [];
         } catch (\Exception $e) {
             $this->logger->addDebug('Non-JSON API response: ' . $e->getMessage());
             return [];

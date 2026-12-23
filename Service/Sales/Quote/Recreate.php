@@ -42,14 +42,22 @@ use Magento\Framework\App\ObjectManager;
 class Recreate
 {
     /**
-     * The payment data a restored cart keeps: choices within the method, not what the shopper typed in
+     * The payment data a restored cart keeps: choices within the method and what the plugin keeps track of,
+     * not what the shopper typed in
      */
-    private const RESTORED_PAYMENT_CHOICES = [
+    private const RESTORED_PAYMENT_DATA = [
         DataAssignObserver::PAYMENT_ISSUER,
         DataAssignObserver::CARD_TYPE,
         DataAssignObserver::GIFTCARD_METHOD,
         AttemptLimit::ATTEMPTS_KEY,
+        // The pending order that the order placed from this cart replaces
+        'buckaroo_cancel_order_id',
     ];
+
+    /**
+     * Start of the keys that mark a payment method of which the attempt limit is reached
+     */
+    private const SPAM_LIMIT_KEY_PREFIX = 'buckaroo_spam_limit_reached_';
 
     /**
      * @var CartRepositoryInterface
@@ -540,10 +548,12 @@ class Recreate
                     $payment->setMethod($oldPaymentMethod);
                     $payment->setQuote($quote);
 
-                    // Copy the choices within the method; the shopper fills in the payment details again
-                    $additionalData = array_intersect_key(
+                    // The shopper fills in the payment details again
+                    $additionalData = array_filter(
                         (array)$oldQuote->getPayment()->getAdditionalInformation(),
-                        array_flip(self::RESTORED_PAYMENT_CHOICES)
+                        static fn ($key): bool => in_array($key, self::RESTORED_PAYMENT_DATA, true)
+                            || str_starts_with((string)$key, self::SPAM_LIMIT_KEY_PREFIX),
+                        ARRAY_FILTER_USE_KEY
                     );
                     foreach ($additionalData as $key => $value) {
                         $payment->setAdditionalInformation($key, $value);

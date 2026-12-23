@@ -100,19 +100,22 @@ class RecreatePaymentMethodTest extends TestCase
         $this->assertSame(['issuer' => 'INGBNL2A'], $newPayment->getData('additional_information'));
     }
 
-    public function testOnlyTheChoicesWithinTheMethodAreCopied(): void
+    public function testOnlyTheChoicesAndThePluginDataAreCopied(): void
     {
         $this->methodAvailable(true);
         $newPayment = $this->payment();
-        $choices = [
+        $kept = [
             'issuer' => 'INGBNL2A',
             'card_type' => 'visa',
             'giftcard_method' => 'vvvgiftcard',
             'buckaroo_giftcard_failed_attempts' => 2,
+            'buckaroo_cancel_order_id' => 101,
+            'buckaroo_spam_limit_reached_buckaroo_magento2_ideal' => true,
+            'buckaroo_spam_limit_reached_buckaroo_magento2_giftcards' => true,
         ];
         $oldPayment = $this->payment([
             'method' => 'buckaroo_magento2_ideal',
-            'additional_information' => $choices + [
+            'additional_information' => $kept + [
                 'customer_iban' => 'NL00TEST0123456789',
                 'customer_account_name' => 'J. Jansen',
                 'customer_DoB' => '01/01/1990',
@@ -125,7 +128,7 @@ class RecreatePaymentMethodTest extends TestCase
         $this->merge($this->quote($oldPayment), $this->quote($newPayment));
 
         $this->assertSame('buckaroo_magento2_ideal', $newPayment->getMethod());
-        $this->assertEquals($choices, $newPayment->getData('additional_information'));
+        $this->assertSame($kept, $newPayment->getData('additional_information'));
     }
 
     public function testMethodWithoutAdditionalInformationIsCopied(): void
