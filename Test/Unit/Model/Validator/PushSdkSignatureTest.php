@@ -42,7 +42,8 @@ class PushSdkSignatureTest extends BaseTest
             $payload = [
                 $root => ['Invoice' => 'OTHER-ORDER', 'Status' => ['Code' => ['Code' => 190]]],
                 'brq_statuscode' => '690',
-                'brq_signature' => sha1('brq_statuscode=690' . self::SECRET),
+                'brq_websitekey' => self::WEBSITE,
+                'brq_signature' => sha1('brq_statuscode=690brq_websitekey=' . self::WEBSITE . self::SECRET),
             ];
             foreach ([false, '', null] as $header) {
                 $this->assertFalse($this->request($payload, $header)->validate(), $root);
@@ -59,7 +60,8 @@ class PushSdkSignatureTest extends BaseTest
 
             $payload[$root]['Status']['Code']['Code'] = 190;
             $payload['brq_statuscode'] = '690';
-            $payload['brq_signature'] = sha1('brq_statuscode=690' . self::SECRET);
+            $payload['brq_websitekey'] = self::WEBSITE;
+            $payload['brq_signature'] = sha1('brq_statuscode=690brq_websitekey=' . self::WEBSITE . self::SECRET);
             $this->assertFalse($this->request($payload, $header)->validate(), $root);
         }
     }
@@ -86,7 +88,8 @@ class PushSdkSignatureTest extends BaseTest
     {
         $payload = [
             'Brq_statuscode' => '190',
-            'Brq_Signature' => sha1('Brq_statuscode=190' . self::SECRET),
+            'Brq_websitekey' => self::WEBSITE,
+            'Brq_Signature' => sha1('Brq_statuscode=190Brq_websitekey=' . self::WEBSITE . self::SECRET),
         ];
         $adapter = $this->adapter();
         $this->assertTrue($adapter->validate($payload, null, null));
