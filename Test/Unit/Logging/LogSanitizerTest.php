@@ -65,6 +65,32 @@ class LogSanitizerTest extends TestCase
         $this->assertSame('39.00', $redacted['AmountDebit']);
     }
 
+    public function testRedactsMoreFieldValues(): void
+    {
+        $redacted = LogSanitizer::redact([
+            'brq_signature' => 'abc',
+            'BRQ_SIGNATURE' => 'abc',
+            'vouchercode' => 'CODE',
+            'voucher_code' => 'CODE',
+            'address_line_1' => 'Hoofdstraat 80',
+            'admin_area_2' => 'Heerenveen',
+            'postal_code' => '8441ER',
+            'Parameters' => [
+                ['Name' => 'VoucherCode', 'Value' => 'CODE'],
+                ['Name' => 'Status', 'Value' => 'ok'],
+            ],
+            'brq_statuscode' => '190',
+        ]);
+
+        foreach (['brq_signature', 'BRQ_SIGNATURE', 'vouchercode', 'voucher_code', 'address_line_1', 'admin_area_2',
+            'postal_code'] as $key) {
+            $this->assertSame(LogSanitizer::REDACTED, $redacted[$key], $key);
+        }
+        $this->assertSame(LogSanitizer::REDACTED, $redacted['Parameters'][0]['Value']);
+        $this->assertSame('ok', $redacted['Parameters'][1]['Value']);
+        $this->assertSame('190', $redacted['brq_statuscode']);
+    }
+
     public function testRedactsNestedJsonPushData(): void
     {
         $redacted = LogSanitizer::redact([
