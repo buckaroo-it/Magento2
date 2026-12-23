@@ -154,4 +154,56 @@ class ExternalEmailProviderPluginTest extends TestCase
             $this->assertSame(0, $this->proceedCalls);
         }
     }
+
+    public function testPhpErrorOfTheProviderWithFallbackUsesMagentoMail(): void
+    {
+        $this->config->method('isEnabled')->willReturn(true);
+        $this->config->method('isFallbackEnabled')->with(3)->willReturn(true);
+        $this->sender->method('send')->willThrowException(new \TypeError('wrong type'));
+
+        $this->send();
+
+        $this->assertSame(1, $this->proceedCalls);
+    }
+
+    public function testPhpErrorOfTheProviderWithoutFallbackIsRethrown(): void
+    {
+        $this->config->method('isEnabled')->willReturn(true);
+        $this->config->method('isFallbackEnabled')->willReturn(false);
+        $this->sender->method('send')->willThrowException(new \TypeError('wrong type'));
+
+        $this->expectException(\TypeError::class);
+
+        try {
+            $this->send();
+        } finally {
+            $this->assertSame(0, $this->proceedCalls);
+        }
+    }
+
+    public function testMagentoMailThatFailsIsNotSentAgain(): void
+    {
+        $this->config->method('isEnabled')->willReturn(true);
+        $this->config->method('isFallbackEnabled')->willReturn(true);
+        $this->sender->method('send')->willReturn(['success' => false, 'error' => 'rejected']);
+        $calls = 0;
+
+        try {
+            $this->plugin->aroundSendMail(
+                $this->createMock(SecondChanceRepository::class),
+                function () use (&$calls) {
+                    $calls++;
+                    throw new \RuntimeException('mail server down');
+                },
+                $this->order,
+                new \stdClass(),
+                1
+            );
+            $this->fail('Expected the failure to be reported');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('mail server down', $e->getMessage());
+        }
+
+        $this->assertSame(1, $calls);
+    }
 }

@@ -1587,4 +1587,75 @@ class SecondChanceRepositoryTest extends \Buckaroo\Magento2\Test\BaseTest
 
         $this->assertFalse($method->invoke($instance, $item));
     }
+
+    public function testReminderThatFailsWithAPhpErrorIsClosedAndTheNextOneIsSent(): void
+    {
+        $order = $this->getFakeMock(Order::class, true);
+        $order->method('getId')->willReturn(5);
+        $order->method('getState')->willReturn('canceled');
+        $order->method('getIncrementId')->willReturn('100000001');
+        $order->method('getCustomerEmail')->willReturn('klant@buckaroo.nl');
+        $this->orderFactory->method('create')->willReturn($order);
+        $order->method('loadByIncrementIdAndStoreId')->willReturnSelf();
+        $order->method('loadByIncrementId')->willReturnSelf();
+
+        $this->configProvider->method('isEmailStepEnabled')->willReturn(true);
+        $this->configProvider->method('isSecondChanceMultipleEnabled')->willReturn(true);
+
+        $statuses = [];
+        $items = [];
+        foreach (['100000001', '100000002'] as $orderId) {
+            $item = $this->getFakeMock(\Buckaroo\Magento2\Model\SecondChance::class, true);
+            $item->method('getId')->willReturn((int) $orderId);
+            $item->method('getOrderId')->willReturn($orderId);
+            $item->method('getStatus')->willReturn('step1_sent');
+            $item->method('setStatus')->willReturnCallback(
+                function ($status) use (&$statuses, $orderId, $item) {
+                    $statuses[$orderId] = $status;
+                    return $item;
+                }
+            );
+            $items[] = $item;
+        }
+
+        $collection = $this->getFakeMock(\Buckaroo\Magento2\Model\ResourceModel\SecondChance\Collection::class, true);
+        $collection->method('addStoreFilter')->willReturnSelf();
+        $collection->method('addStepDueFilter')->willReturnSelf();
+        $collection->method('getIterator')->willReturn(new \ArrayIterator($items));
+        $collectionFactory = $this->getFakeMock(SecondChanceCollectionFactory::class, true);
+        $collectionFactory->method('create')->willReturn($collection);
+
+        $resource = $this->getFakeMock(ResourceSecondChance::class, true);
+        $resource->method('getCurrentStatus')->willReturn('step1_sent');
+        $resource->expects($this->exactly(2))->method('saveIfStatusUnchanged');
+
+        $instance = $this->getMockBuilder(SecondChanceRepository::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['sendMail'])
+            ->getMock();
+        $mails = 0;
+        $instance->expects($this->exactly(2))->method('sendMail')->willReturnCallback(
+            function () use (&$mails) {
+                if (++$mails === 1) {
+                    throw new \TypeError('Wrong type');
+                }
+            }
+        );
+        foreach ([
+            'secondChanceCollectionFactory' => $collectionFactory,
+            'configProvider' => $this->configProvider,
+            'orderFactory' => $this->orderFactory,
+            'resource' => $resource,
+            'logging' => $this->logging,
+            'dateTime' => $this->dateTime,
+        ] as $name => $value) {
+            (new \ReflectionProperty(SecondChanceRepository::class, $name))->setValue($instance, $value);
+        }
+
+        $store = $this->createMock(\Magento\Store\Api\Data\StoreInterface::class);
+        $store->method('getId')->willReturn(1);
+        $instance->getSecondChanceCollection(2, $store);
+
+        $this->assertSame(['100000001' => 'error', '100000002' => 'completed'], $statuses);
+    }
 }

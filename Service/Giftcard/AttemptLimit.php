@@ -36,7 +36,7 @@ class AttemptLimit
     /**
      * Payment additional_information key holding the failed-attempt counter.
      */
-    private const ATTEMPTS_KEY = 'buckaroo_giftcard_failed_attempts';
+    public const ATTEMPTS_KEY = 'buckaroo_giftcard_failed_attempts';
 
     /**
      * @var CartRepositoryInterface
