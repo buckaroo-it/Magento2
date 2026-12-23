@@ -268,6 +268,29 @@ class BuckarooAdapter
     }
 
     /**
+     * Full status of one transaction, shaped like the answer to the request that created it
+     *
+     * @param string    $method
+     * @param int|null  $orderStoreId
+     * @param string    $transactionKey
+     * @param bool|null $originalTransactionWasTest
+     *
+     * @throws \Throwable
+     *
+     * @return TransactionResponse
+     */
+    public function getTransactionStatus(
+        string $method,
+        ?int $orderStoreId,
+        string $transactionKey,
+        ?bool $originalTransactionWasTest = null
+    ): TransactionResponse {
+        $this->setClientSdk($method, $orderStoreId, true, $originalTransactionWasTest);
+
+        return $this->buckaroo->transaction($transactionKey)->status();
+    }
+
+    /**
      * Confirms the validity of the provided merchant key and secret key using the Buckaroo SDK.
      *
      * @param string $merchantKey The merchant key to validate.
@@ -465,16 +488,19 @@ class BuckarooAdapter
     /**
      * Validate request
      *
-     * @param mixed $postData
-     * @param mixed $authHeader
-     * @param mixed $uri
+     * @param mixed    $postData
+     * @param mixed    $authHeader
+     * @param mixed    $uri
+     * @param int|null $storeId    Order store id for per-store secret resolution; null = current store
      *
      * @throws Exception
+     *
+     * @return bool
      */
-    public function validate($postData, $authHeader, $uri): bool
+    public function validate($postData, $authHeader = null, $uri = null, ?int $storeId = null): bool
     {
         try {
-            $this->setClientSdk();
+            $this->setClientSdk('', $storeId);
             $replyHandler = new ReplyHandler($this->buckaroo->client()->config(), $postData, $authHeader, $uri);
             $replyHandler->validate();
             return $replyHandler->isValid();

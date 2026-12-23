@@ -12,6 +12,7 @@ use Buckaroo\Magento2\Model\Push\PushProcessorsFactory;
 use Buckaroo\Magento2\Model\Push\PushProcessorInterface;
 use Buckaroo\Magento2\Model\Push\PushTransactionType;
 use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\PushStatusConfirmation;
 use Buckaroo\Magento2\Service\Push\KlarnaMorDataRequestPushDetector;
 use Buckaroo\Magento2\Service\Push\OrderRequestService;
 use Magento\Sales\Model\Order;
@@ -49,6 +50,12 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
     /** @var MockObject|PushRequestInterface */
     private $pushRequestMock;
 
+    /** @var MockObject|PushStatusConfirmation */
+    private $pushStatusConfirmationMock;
+
+    /** @var bool Whether a test set its own confirmation result */
+    private $confirmationConfigured = false;
+
     public function setUp(): void
     {
         parent::setUp();
@@ -64,10 +71,17 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
 
         $this->pushRequestMock = $this->getFakeMock(PushRequestInterface::class)->getMock();
         $this->requestPushFactoryMock->method('create')->willReturn($this->pushRequestMock);
+        $this->pushStatusConfirmationMock = $this->getFakeMock(PushStatusConfirmation::class)->getMock();
     }
 
     public function getInstance(array $args = []): Push
     {
+        if (!$this->confirmationConfigured) {
+            $this->pushStatusConfirmationMock->method('confirms')->willReturn(true);
+        }
+
+        $args += ['transactionMode' => new \Buckaroo\Magento2\Model\Validator\TransactionMode()];
+
         return parent::getInstance([
             'logger' => $this->loggerMock,
             'requestPushFactory' => $this->requestPushFactoryMock,
@@ -76,7 +90,34 @@ class PushTest extends \Buckaroo\Magento2\Test\BaseTest
             'pushTransactionType' => $this->pushTransactionTypeMock,
             'lockManager' => $this->lockManagerMock,
             'klarnaMorDataRequestPushDetector' => $this->klarnaMorDataRequestPushDetectorMock,
+            'pushStatusConfirmation' => $this->pushStatusConfirmationMock,
         ] + $args);
+    }
+
+    public function testReceivePushRefusesAPushBuckarooDoesNotConfirm()
+    {
+        $storeMock = $this->getFakeMock(Store::class)->getMock();
+        $orderMock = $this->getFakeMock(Order::class)->getMock();
+        $orderMock->method('getIncrementId')->willReturn('123456');
+        $orderMock->method('getStore')->willReturn($storeMock);
+
+        $this->orderRequestServiceMock->method('getOrderByRequest')->willReturn($orderMock);
+        $this->lockManagerMock->method('lockOrder')->willReturn(true);
+        $this->pushRequestMock->method('validate')->with($storeMock)->willReturn(true);
+
+        $this->confirmationConfigured = true;
+        $this->pushStatusConfirmationMock->expects($this->once())
+            ->method('confirms')
+            ->with($orderMock, $this->pushRequestMock)
+            ->willReturn(false);
+
+        $this->pushProcessorsFactoryMock->expects($this->never())->method('get');
+        $this->lockManagerMock->expects($this->once())->method('unlockOrder')->with('123456');
+
+        $this->expectException(BuckarooException::class);
+        $this->expectExceptionMessage('Push could not be confirmed');
+
+        $this->getInstance()->receivePush();
     }
 
     public function testReceivePushSuccess()

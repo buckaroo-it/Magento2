@@ -230,6 +230,7 @@ Magento Community Edition version""","Version de l'édition communautaire de Mag
 "Refund failed ! Status : %1 and the order does not contain an invoice","Le remboursement a échoué ! Statut: %1 et la commande ne contient pas de facture."
 "Skipped handling this push, duplicate","Ignoré la gestion de cette poussée, dupliquer"
 "Signature from push is incorrect","La signature du push est incorrecte"
+"Push does not match the order","Le push ne correspond pas à la commande"
 "Signature from push is correct but the order can not receive updates","La signature du push est correcte mais la commande ne peut pas recevoir de mises à jour"
 "There was no order found by transaction Id","Aucune commande n'a été trouvée par ID de transaction"
 "Invalid status send by buckaroo, but the payment amount was correct.","Statut non valide envoyé par buckaroo, mais le montant du paiement était correct."
@@ -644,3 +645,5 @@ Magento Community Edition version""","Version de l'édition communautaire de Mag
 "Female","Femme"
 "Other","Autre"
 "DD-MM-YYYY or DD/MM/YYYY","p. ex. 01/01/1970"
+"Please verify your age with iDIN before placing this order.","Veuillez vérifier votre âge avec iDIN avant de passer cette commande."
+"We could not check the age verification for your order. Please try again.","Nous n'avons pas pu contrôler la vérification de l'âge pour votre commande. Veuillez réessayer."

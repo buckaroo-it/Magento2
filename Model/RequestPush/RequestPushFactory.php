@@ -79,7 +79,8 @@ class RequestPushFactory
             if (!empty($contentType)
                 && strpos($contentType, 'application/json') !== false
             ) {
-                $requestData = $this->request->getRequestData();
+                // Read the push from its body, the content the signature is validated over
+                $requestData = $this->request->getBodyParams();
                 $this->logger->addDebug(sprintf(
                     '[PUSH] | [Factory] | [%s:%s] - Create Json Request Object | request: %s',
                     __METHOD__,
@@ -101,7 +102,17 @@ class RequestPushFactory
             ));
         }
 
-        $postData = $this->request->getPostValue();
+        return $this->createFromFormPost();
+    }
+
+    /**
+     * Create the request for a shopper returning from Buckaroo, which always posts a form
+     *
+     * @return PushRequestInterface
+     */
+    public function createFromFormPost(): PushRequestInterface
+    {
+        $postData = $this->getPostedFields();
         $this->logger->addDebug(sprintf(
             '[PUSH] | [Factory] | [%s:%s] - Create HTTP Post Request Object | request: %s',
             __METHOD__,
@@ -113,6 +124,37 @@ class RequestPushFactory
             HttppostPushRequest::class,
             ['requestData' => $postData]
         );
+    }
+
+    /**
+     * The posted fields with their names as Buckaroo sent them
+     *
+     * PHP replaces characters such as a space or a dot in a field name by an underscore, while the
+     * signature is calculated over the names as they were sent. Keep the names as they are after this.
+     *
+     * @return array
+     */
+    private function getPostedFields(): array
+    {
+        $postData = (array)$this->request->getPostValue();
+        $body = (string)$this->request->getContent();
+
+        $parsedBody = [];
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        parse_str($body, $parsedBody);
+
+        // Another content type, or fields that were changed after PHP read them: use what was posted
+        if ($parsedBody !== $postData) {
+            return $postData;
+        }
+
+        $fields = [];
+        foreach (array_filter(explode('&', $body), 'strlen') as $pair) {
+            [$name, $value] = explode('=', $pair, 2) + [1 => ''];
+            $fields[urldecode($name)] = urldecode($value);
+        }
+
+        return $fields;
     }
 
     /**

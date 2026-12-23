@@ -409,6 +409,29 @@ class DefaultProcessor implements PushProcessorInterface
     }
 
     /**
+     * Check whether this push reports a capture.
+     *
+     * A capture is either a capture Magento itself initiated, or a Klarna capture confirmation.
+     * The gateway's transaction_type codes are per card brand (C800 visa, C805 mastercard,
+     * C811 maestro), so they do not identify an action, and mutationtype=Collecting is present on
+     * every money-in push including ordinary pay pushes - neither can be used to detect a capture.
+     *
+     * @return bool
+     */
+    protected function isCaptureTransaction(): bool
+    {
+        if ($this->pushRequest->hasAdditionalInformation('initiated_by_magento', 1)
+            && $this->pushRequest->hasAdditionalInformation('service_action_from_magento', 'capture')
+        ) {
+            return true;
+        }
+
+        return $this->pushRequest->hasPostData('transaction_method', ['klarnakp', 'KlarnaKp'])
+            && !empty($this->pushRequest->getServiceKlarnakpCaptureid())
+            && ((int)$this->pushRequest->getStatusCode() === $this->buckarooStatusCode::SUCCESS);
+    }
+
+    /**
      * Check if it is needed to handle the push message based on postdata
      *
      * @throws Exception
@@ -808,19 +831,22 @@ class DefaultProcessor implements PushProcessorInterface
     }
 
     /**
-     * Check if current transaction ID differs from original
+     * Check if the push does not belong to the order's original transaction
+     *
+     * When the order has a transaction key, a push without one cannot show it belongs to that
+     * payment either, so it is treated as a different transaction.
      *
      * @param string|null $currentTransactionId
      * @return bool
      */
     private function hasDifferentTransactionId(?string $currentTransactionId): bool
     {
-        $originalTransactionKey = $this->payment->getAdditionalInformation(
+        $originalTransactionKey = (string)$this->payment->getAdditionalInformation(
             BuckarooAdapter::BUCKAROO_ORIGINAL_TRANSACTION_KEY_KEY
         );
 
-        return $originalTransactionKey && $currentTransactionId &&
-               $originalTransactionKey !== $currentTransactionId;
+        return $originalTransactionKey !== ''
+            && $originalTransactionKey !== (string)$currentTransactionId;
     }
 
     /**
@@ -1003,7 +1029,7 @@ class DefaultProcessor implements PushProcessorInterface
      * @return int|string|null
      * @throws LocalizedException
      */
-    private function detectInvoiceHandlingMode()
+    protected function detectInvoiceHandlingMode()
     {
         // Check method-specific config first (e.g., Klarna's "create_invoice_after_shipment")
         $methodSpecificConfig = $this->payment->getMethodInstance()->getConfigData('create_invoice_after_shipment');
@@ -1486,15 +1512,8 @@ class DefaultProcessor implements PushProcessorInterface
 
         $this->dontSaveOrderUponSuccessPush = false;
 
-        // Handle capture transactions sent by Buckaroo (C800, mutationtype=collecting)
-        $isCaptureTx = $this->pushRequest->hasPostData('transaction_type', 'C800');
-        $isCaptureMutation = $this->pushRequest->hasPostData('mutationtype', 'collecting')
-            || $this->pushRequest->hasPostData('mutationtype', 'Collecting');
-        $isKlarnaMethod = $this->pushRequest->hasPostData('transaction_method', ['klarnakp', 'KlarnaKp']);
-        $hasKlarnaCaptureId = $isKlarnaMethod && !empty($this->pushRequest->getServiceKlarnakpCaptureid());
-        $isSuccessStatus = ((int)$this->pushRequest->getStatusCode() === $this->buckarooStatusCode::SUCCESS);
-
-        if ($isCaptureTx || $isCaptureMutation || ($hasKlarnaCaptureId && $isSuccessStatus)) {
+        // Handle capture transactions sent by Buckaroo
+        if ($this->isCaptureTransaction()) {
             // Build capture description using current amount context
             $amount = $this->order->getBaseTotalDue();
             $amountCurrency = $this->order->getBaseCurrencyCode();
@@ -1526,6 +1545,13 @@ class DefaultProcessor implements PushProcessorInterface
                 return false;
             }
 
+            // A partial capture makes Magento flag the payment as fraudulent and move the order to
+            // payment review. Forcing STATE_PROCESSING here would hide that: the order would read as
+            // paid while no invoice exists and the full amount is still due.
+            if ($this->payment->getIsFraudDetected()) {
+                return $this->keepOrderInPaymentReview($description);
+            }
+
             $this->orderRequestService->updateOrderStatus(
                 Order::STATE_PROCESSING,
                 $newStatus,
@@ -1553,6 +1579,17 @@ class DefaultProcessor implements PushProcessorInterface
         // Apply and save single giftcard metadata before order status update (redirect payment path)
         $this->applyAndSavePendingSingleGiftcardInfo('redirect');
 
+        // Same as for a capture: a payment that does not settle the order leaves no invoice and the
+        // payment flagged, so the order must not move to processing.
+        if ($this->payment->getIsFraudDetected()) {
+            return $this->keepOrderInPaymentReview(
+                'Payment status : <strong>' . $message . '</strong><br/>'
+                . 'The received amount of '
+                . $this->formatCommentAmount((float)$this->pushRequest->getAmount(), $this->getPaymentCurrencyCode())
+                . ' does not settle the order. The order is held for review.'
+            );
+        }
+
         $this->orderRequestService->updateOrderStatus(
             $paymentDetails['state'],
             $paymentDetails['newStatus'],
@@ -1565,7 +1602,35 @@ class DefaultProcessor implements PushProcessorInterface
     }
 
     /**
-     * Process succeeded push authorization.
+     * Keep the order in payment review after Magento flagged the payment as suspected fraud.
+     *
+     * @param string $description
+     *
+     * @throws Exception
+     *
+     * @return bool
+     */
+    protected function keepOrderInPaymentReview(string $description): bool
+    {
+        $this->logger->addDebug(sprintf(
+            '[%s:%s] - FRAUD_DETECTED - keeping order in payment review | order: %s',
+            __METHOD__,
+            __LINE__,
+            $this->order->getIncrementId()
+        ));
+
+        $this->orderRequestService->updateOrderStatus(
+            Order::STATE_PAYMENT_REVIEW,
+            Order::STATUS_FRAUD,
+            $description
+        );
+        $this->dontSaveOrderUponSuccessPush = true;
+
+        return true;
+    }
+
+    /**
+     * Process succeeded in push authorization.
      *
      * @throws Exception
      */
@@ -1654,10 +1719,7 @@ class DefaultProcessor implements PushProcessorInterface
 
         if (in_array($paymentMethod->getCode(), $afterpayMethods)) {
             // Check if this is a capture transaction (these are safe to send emails for)
-            $isCaptureTx = $this->pushRequest->hasPostData('transaction_type', 'C800');
-            $isCaptureMutation = $this->pushRequest->hasPostData('mutationtype', 'collecting')
-                || $this->pushRequest->hasPostData('mutationtype', 'Collecting');
-            $isCapture = $isCaptureTx || $isCaptureMutation;
+            $isCapture = $this->isCaptureTransaction();
 
             if (!$isCapture) {
                 // Check if this is an authorization (not capture) transaction
@@ -1713,6 +1775,117 @@ class DefaultProcessor implements PushProcessorInterface
     }
 
     /**
+     * Amount to register against the payment for this capture.
+     *
+     * @return float
+     */
+    protected function resolveCaptureNotificationAmount(): float
+    {
+        $capturedAmount = $this->pushRequest->getAmount();
+
+        // A push without a positive amount does not settle anything
+        if (!is_numeric($capturedAmount) || $capturedAmount <= 0) {
+            $this->logger->addDebug(sprintf(
+                '[%s:%s] - Push carries no positive amount | order: %s | amount: %s',
+                __METHOD__,
+                __LINE__,
+                $this->order->getIncrementId(),
+                var_export($capturedAmount, true)
+            ));
+
+            return 0.0;
+        }
+
+        if ($this->payment->isSameCurrency()) {
+            return $this->toBaseCurrencyAmount((float)$capturedAmount);
+        }
+
+        return (float)$this->order->getBaseTotalDue();
+    }
+
+    /**
+     * Flag the payment for review when a collected payment does not settle the order
+     *
+     * With the invoice created on shipment no capture is registered yet, so the amount check Magento does on
+     * registerCaptureNotification() does not run. The same check is applied here.
+     *
+     * @return void
+     */
+    protected function flagPaymentThatDoesNotSettleTheOrder(): void
+    {
+        if (!$this->checksSettlementOnShipment()) {
+            return;
+        }
+
+        $amount = $this->resolveCaptureNotificationAmount();
+        if ($this->payment->isCaptureFinal($amount)) {
+            return;
+        }
+
+        $this->logger->addDebug(sprintf(
+            '[%s:%s] - Payment does not settle the order, invoice on shipment | order: %s | amount: %s',
+            __METHOD__,
+            __LINE__,
+            $this->order->getIncrementId(),
+            $amount
+        ));
+        $this->payment->setIsFraudDetected(true);
+    }
+
+    /**
+     * Whether a payment is checked against the order total when the invoice is created on shipment
+     *
+     * An authorization is not: it is captured, for the invoiced amount, when the order is shipped.
+     *
+     * @return bool
+     */
+    protected function checksSettlementOnShipment(): bool
+    {
+        return $this->payment->getMethodInstance()->getConfigData('payment_action') !== 'authorize';
+    }
+
+    /**
+     * Express a pushed amount in the base currency, in which Magento registers captures.
+     *
+     * Buckaroo charges and reports the order currency. A payment covering the amount due in that
+     * currency settles the base amount due; a smaller one is converted at the order's rate. An
+     * amount in a currency that is neither the order's nor the base currency counts for nothing.
+     *
+     * @param float $amount
+     *
+     * @return float
+     */
+    protected function toBaseCurrencyAmount(float $amount): float
+    {
+        $currency = strtoupper((string)$this->pushRequest->getCurrency());
+        $baseCurrency = strtoupper((string)$this->order->getBaseCurrencyCode());
+
+        if ($currency === '' || $currency === $baseCurrency) {
+            return $amount;
+        }
+
+        if ($currency !== strtoupper((string)$this->order->getOrderCurrencyCode())) {
+            $this->logger->addDebug(sprintf(
+                '[%s:%s] - Push currency %s matches neither the order nor the base currency | order: %s',
+                __METHOD__,
+                __LINE__,
+                $currency,
+                $this->order->getIncrementId()
+            ));
+
+            return 0.0;
+        }
+
+        if ($this->helper->areEqualAmounts($amount, (float)$this->order->getTotalDue())) {
+            return (float)$this->order->getBaseTotalDue();
+        }
+
+        $rate = (float)$this->order->getBaseToOrderRate();
+
+        return $rate > 0 ? round($amount / $rate, 2) : 0.0;
+    }
+
+    /**
      * Saves the invoice for the order if applicable.
      *
      * @throws LocalizedException
@@ -1744,15 +1917,12 @@ class DefaultProcessor implements PushProcessorInterface
                 InvoiceHandlingOptions::INVOICE_HANDLING,
                 InvoiceHandlingOptions::SHIPMENT
             );
+            $this->flagPaymentThatDoesNotSettleTheOrder();
             $this->paymentRepository->save($this->payment);
             return true;
         }
 
-        //Fix for suspected fraud when the order currency does not match with the payment's currency
-        $amount = ($this->payment->isSameCurrency()
-            && $this->payment->isCaptureFinal($this->order->getGrandTotal())) ?
-            $this->order->getGrandTotal() : $this->order->getBaseTotalDue();
-        $this->payment->registerCaptureNotification($amount);
+        $this->payment->registerCaptureNotification($this->resolveCaptureNotificationAmount());
         $this->paymentRepository->save($this->payment);
 
         $transactionKey = $this->getTransactionKey();
@@ -2102,8 +2272,10 @@ class DefaultProcessor implements PushProcessorInterface
 
         if (!empty($transferDetails)) {
             $this->payment->setAdditionalInformation('transfer_details', $transferDetails);
+            $escaper = ObjectManager::getInstance()->get(\Magento\Framework\Escaper::class);
             foreach ($transferDetails as $key => $transferDetail) {
-                $description .= '<br/><strong>' . $this->getLabel($key) . '</strong>: ' . $transferDetail;
+                $description .= '<br/><strong>' . $this->getLabel($key) . '</strong>: '
+                    . $escaper->escapeHtml((string)$transferDetail);
             }
         }
 

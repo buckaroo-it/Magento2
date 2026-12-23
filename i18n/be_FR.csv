@@ -194,3 +194,5 @@
 "Female","Femme"
 "Other","Autre"
 "DD-MM-YYYY or DD/MM/YYYY","p. ex. 01/01/1970"
+"Please verify your age with iDIN before placing this order.","Veuillez vérifier votre âge avec iDIN avant de passer cette commande."
+"We could not check the age verification for your order. Please try again.","Nous n'avons pas pu contrôler la vérification de l'âge pour votre commande. Veuillez réessayer."

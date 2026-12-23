@@ -61,6 +61,8 @@ interface TransactionResponseInterface
      * Set data
      *
      * @param array $data
+     *
+     * @return $this
      */
     public function addData(array $data);
 }

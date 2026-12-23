@@ -56,13 +56,47 @@ class CreditManagmentProcessor extends DefaultProcessor
         }
 
         if ($isPaid && $canInvoice) {
-            $originalKey = BuckarooAdapter::BUCKAROO_ORIGINAL_TRANSACTION_KEY_KEY;
-            $this->pushRequest->setTransactions($this->order->getPayment()->getAdditionalInformation($originalKey));
-            $this->pushRequest->setAmount($this->pushRequest->getAmountDebit());
+            return $this->applyPaidCm3Invoice($statusMessage, $amount);
+        }
 
-            if (!$this->saveInvoice()) {
-                return false;
-            }
+        $this->orderRequestService->updateOrderStatus(
+            $this->order->getState(),
+            $this->order->getStatus(),
+            $statusMessage
+        );
+
+        return true;
+    }
+
+    /**
+     * Invoice the order for a paid Credit Management invoice
+     *
+     * A payment that does not settle the order is held for review, as on the default push path.
+     *
+     * @param string $statusMessage
+     * @param string $amount        Formatted amount of the Credit Management invoice
+     *
+     * @throws LocalizedException
+     *
+     * @return bool
+     */
+    private function applyPaidCm3Invoice(string $statusMessage, string $amount): bool
+    {
+        $originalKey = BuckarooAdapter::BUCKAROO_ORIGINAL_TRANSACTION_KEY_KEY;
+        $this->pushRequest->setTransactions($this->order->getPayment()->getAdditionalInformation($originalKey));
+        $this->pushRequest->setAmount($this->pushRequest->getAmountDebit());
+
+        if (!$this->saveInvoice()) {
+            return false;
+        }
+
+        if ($this->payment->getIsFraudDetected()) {
+            return $this->keepOrderInPaymentReview(
+                $statusMessage . '<br/>' . __(
+                    'The received amount of %1 does not settle the order. The order is held for review.',
+                    $amount
+                )
+            );
         }
 
         $this->orderRequestService->updateOrderStatus(

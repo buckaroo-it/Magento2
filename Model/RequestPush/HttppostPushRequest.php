@@ -53,7 +53,14 @@ class HttppostPushRequest extends AbstractPushRequest implements PushRequestInte
         /** Magento may add the SID session parameter, depending on the store configuration.
          * We don't need or want to use this parameter, so remove it from the retrieved post data. */
         unset($requestData['SID']);
-        $this->request = array_change_key_case($requestData);
+        // Read each value as it was signed: the signature covers the decoded value.
+        $this->request = array_map(
+            static function ($value) {
+                // phpcs:ignore Magento2.Functions.DiscouragedFunction -- same decoding as the signature check
+                return is_string($value) ? html_entity_decode($value) : $value;
+            },
+            array_change_key_case($requestData)
+        );
         $this->validator = $validator;
     }
 
@@ -191,7 +198,9 @@ class HttppostPushRequest extends AbstractPushRequest implements PushRequestInte
     public function getStatusCode(): ?string
     {
         $value = $this->request['brq_statuscode'] ?? null;
-        return $value !== null ? (string)$value : null;
+
+        // A status code is a number; anything else is not a status Buckaroo sent.
+        return is_string($value) && ctype_digit($value) ? $value : null;
     }
 
     /**
@@ -265,7 +274,7 @@ class HttppostPushRequest extends AbstractPushRequest implements PushRequestInte
      */
     public function isTest(): bool
     {
-        return $this->request['brq_test'] ?? false;
+        return filter_var($this->request['brq_test'] ?? false, FILTER_VALIDATE_BOOLEAN);
     }
 
     /**

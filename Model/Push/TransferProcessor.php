@@ -3,6 +3,7 @@
 namespace Buckaroo\Magento2\Model\Push;
 
 use Buckaroo\Magento2\Model\BuckarooStatusCode;
+use Buckaroo\Magento2\Model\Config\Source\InvoiceHandlingOptions;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\PayPerEmail;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\SepaDirectDebit;
 use Buckaroo\Magento2\Model\ConfigProvider\Method\Transfer;
@@ -11,6 +12,13 @@ use Magento\Sales\Model\Order;
 
 class TransferProcessor extends DefaultProcessor
 {
+    /**
+     * Whether invoiceShouldBeSaved() deducted the amount of this push from the order totals
+     *
+     * @var bool
+     */
+    private bool $instalmentDeducted = false;
+
     /**
      * Get the payment details (amount, description, force state) for the push.
      *
@@ -66,6 +74,7 @@ class TransferProcessor extends DefaultProcessor
     protected function invoiceShouldBeSaved(array &$paymentDetails): bool
     {
         $amount = $paymentDetails['amount'];
+        $this->instalmentDeducted = false;
 
         $this->logger->addDebug(sprintf(
             '[PUSH - Transfer] | [Webapi] | [%s:%s] - Update totals by amount from request | order: %s',
@@ -78,6 +87,10 @@ class TransferProcessor extends DefaultProcessor
                 'amount' => $amount,
             ], true)
         ));
+
+        if ($this->settlesOrderWithInvoiceOnPayment((float)$amount)) {
+            return true;
+        }
 
         $saveInvoice = true;
 
@@ -94,15 +107,19 @@ class TransferProcessor extends DefaultProcessor
                 $saveInvoice = false;
             }
 
+            // The pushed amount is in the order currency; the base_* totals need it in the base currency.
+            $baseAmount = $this->toBaseCurrencyAmount((float)$amount);
+
+            $this->instalmentDeducted = true;
             $this->order->setTotalDue($this->order->getTotalDue() - $amount);
-            $this->order->setBaseTotalDue($this->order->getTotalDue() - $amount);
+            $this->order->setBaseTotalDue($this->order->getBaseTotalDue() - $baseAmount);
 
             $totalPaid = $this->order->getTotalPaid() + $amount;
             $this->order->setTotalPaid(
                 $totalPaid > $this->order->getGrandTotal() ? $this->order->getGrandTotal() : $totalPaid
             );
 
-            $baseTotalPaid = $this->order->getBaseTotalPaid() + $amount;
+            $baseTotalPaid = $this->order->getBaseTotalPaid() + $baseAmount;
             $this->order->setBaseTotalPaid(
                 $baseTotalPaid > $this->order->getBaseGrandTotal() ?
                     $this->order->getBaseGrandTotal() : $baseTotalPaid
@@ -121,6 +138,53 @@ class TransferProcessor extends DefaultProcessor
         }
 
         return $saveInvoice;
+    }
+
+    /**
+     * Whether this payment settles the order while invoices are created on payment.
+     *
+     * Magento only creates an invoice for a capture it considers final, and it decides that by
+     * comparing the captured amount against the order's base total due. Deducting the instalment
+     * from the running totals first makes the payment that settles the order read as a partial
+     * capture, so Magento flags the payment as fraudulent and creates no invoice at all. When the
+     * Invoice Handling setting asks for an invoice on payment, the totals are therefore left to
+     * registerCaptureNotification(); on shipment the running totals are still updated here,
+     * because no invoice is created to account for the payment.
+     *
+     * @param float $amount
+     *
+     * @throws LocalizedException
+     *
+     * @return bool
+     */
+    private function settlesOrderWithInvoiceOnPayment(float $amount): bool
+    {
+        return $amount >= (float)$this->order->getTotalDue()
+            && $this->detectInvoiceHandlingMode() == InvoiceHandlingOptions::PAYMENT;
+    }
+
+    /**
+     * Leave the settlement check to the instalment handling once it has matched this payment
+     *
+     * When invoiceShouldBeSaved() deducted this instalment from the order totals, the remaining total due no
+     * longer includes it; comparing the instalment with it again would hold a paid order. A single payment
+     * that was not deducted is checked like any other.
+     *
+     * @return bool
+     */
+    protected function checksSettlementOnShipment(): bool
+    {
+        return !$this->instalmentDeducted && parent::checksSettlementOnShipment();
+    }
+
+    /**
+     * Bank transfer has no authorize/capture flow, so a transfer push is never a capture.
+     *
+     * @return bool
+     */
+    protected function isCaptureTransaction(): bool
+    {
+        return false;
     }
 
     /**

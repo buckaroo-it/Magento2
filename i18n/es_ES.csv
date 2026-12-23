@@ -231,6 +231,7 @@
 "Refund failed ! Status : %1 and the order does not contain an invoice","Se ha producido un error en el reembolso! Estado: %1 y el pedido no contiene una factura"
 "Skipped handling this push","Manejo de este push omitido, duplicado"
 "Signature from push is incorrect","La firma del push es incorrecta"
+"Push does not match the order","El push no coincide con el pedido"
 "Signature from push is correct but the order can not receive updates","La firma del push es correcta, pero el pedido no puede sufrir actualizaciones"
 "There was no order found by transaction Id","No se ha encontrado un pedido con la ID de transacción"
 "Invalid status send by buckaroo","Buckaroo ha enviado un estado no válido, pero el importe de pago es correcto."
