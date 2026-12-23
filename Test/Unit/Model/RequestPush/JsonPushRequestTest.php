@@ -94,6 +94,66 @@ class JsonPushRequestTest extends \Buckaroo\Magento2\Test\BaseTest
     }
 
     /**
+     * Shape of the push Buckaroo sends for the gift card part of an order
+     */
+    private const GIFT_CARD_PART = [
+        'Transaction' => [
+            'Key' => 'PART-KEY',
+            'Invoice' => '300000350',
+            'ServiceCode' => 'vvvgiftcard',
+            'Status' => ['Code' => ['Code' => 190, 'Description' => 'Success']],
+            'AmountDebit' => 10.0,
+            'TransactionType' => 'V734',
+            'RelatedTransactions' => [
+                ['RelationType' => 'partialpayment', 'RelatedTransactionKey' => 'GROUP-KEY'],
+            ],
+        ],
+    ];
+
+    public function testThePartialPaymentRelationIsReadLikeInAnHttpPostPush(): void
+    {
+        $push = $this->makePush(self::GIFT_CARD_PART);
+
+        $this->assertSame('GROUP-KEY', $push->getRelatedtransactionPartialpayment());
+        $this->assertNull($push->getRelatedtransactionRefund());
+    }
+
+    public function testOnlyThePartialPaymentRelationIsRead(): void
+    {
+        $data = self::GIFT_CARD_PART;
+        $data['Transaction']['RelatedTransactions'] = [
+            'not a relation',
+            ['RelationType' => 'partialpayment'],
+            ['RelationType' => 'refund', 'RelatedTransactionKey' => 'PAID-KEY'],
+            ['RelationType' => 'PartialPayment', 'RelatedTransactionKey' => 'GROUP-KEY'],
+        ];
+        $push = $this->makePush($data);
+
+        $this->assertSame('GROUP-KEY', $push->getRelatedtransactionPartialpayment());
+        $this->assertNull($push->getRelatedtransactionRefund());
+    }
+
+    public function testTheGroupTransactionIsNotAPartOfItself(): void
+    {
+        $data = self::GIFT_CARD_PART;
+        $data['Transaction']['TransactionType'] = 'I150';
+
+        $this->assertNull($this->makePush($data)->getRelatedtransactionPartialpayment());
+    }
+
+    public function testAPushWithoutRelatedTransactionsHasNoRelation(): void
+    {
+        $this->assertNull($this->makePush(self::KLARNAKP_CAPTURE)->getRelatedtransactionPartialpayment());
+
+        foreach ([null, [], 'text'] as $relations) {
+            $data = self::GIFT_CARD_PART;
+            $data['Transaction']['RelatedTransactions'] = $relations;
+
+            $this->assertNull($this->makePush($data)->getRelatedtransactionPartialpayment());
+        }
+    }
+
+    /**
      * validate() used to discard its $store argument, so the SDK client was always built from the
      * ambient store - the default store view on the push route - and a push for another store view
      * was checked with the wrong secret key on a multi-store install.
