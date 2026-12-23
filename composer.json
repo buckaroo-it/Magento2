@@ -46,7 +46,7 @@
         "docs": "https://docs.buckaroo.io/"
     },
     "homepage": "https://www.buckaroo.nl",
-    "version" : "v2.8.1",
+    "version" : "v2.8.2",
     "minimum-stability": "stable",
     "autoload": {
         "files": [
