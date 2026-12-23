@@ -135,6 +135,39 @@ class SecondChanceTest extends TestCase
         $this->assertSame($instance, $instance->execute());
     }
 
+    public function testPhpErrorInOneStepDoesNotStopTheNextStep(): void
+    {
+        $store = $this->createMock(StoreInterface::class);
+        $store->method('getId')->willReturn(1);
+
+        $this->enabledStoresProvider->method('getEnabledStores')->willReturn([$store]);
+        $this->workChecker->method('hasProcessableItems')->willReturn(true);
+        $this->secondChanceRepository->expects($this->exactly(2))
+            ->method('getSecondChanceCollection')
+            ->willThrowException(new \TypeError('Wrong type'));
+        $this->logging->expects($this->exactly(2))
+            ->method('addError')
+            ->with($this->stringContains('Wrong type'));
+
+        $this->createInstance()->execute();
+    }
+
+    public function testPhpErrorBeforeTheStoresAreProcessedIsLogged(): void
+    {
+        $this->enabledStoresProvider->method('getEnabledStores')->willThrowException(new \TypeError('Wrong type'));
+        $messages = [];
+        $this->logging->method('addError')->willReturnCallback(
+            function ($message) use (&$messages) {
+                $messages[] = $message;
+                return true;
+            }
+        );
+
+        $this->createInstance()->execute();
+
+        $this->assertStringContainsString('Wrong type', $messages[0]);
+    }
+
     private function createInstance(): SecondChance
     {
         return new SecondChance(

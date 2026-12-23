@@ -28,6 +28,8 @@ use Magento\Framework\Message\ManagerInterface;
 use Magento\Quote\Model\ResourceModel\Quote\Address as QuoteAddressResource;
 use Buckaroo\Magento2\Logging\Log;
 use Buckaroo\Magento2\Model\ConfigProvider\SecondChance as SecondChanceConfig;
+use Buckaroo\Magento2\Observer\DataAssignObserver;
+use Buckaroo\Magento2\Service\Giftcard\AttemptLimit;
 use Magento\Sales\Model\Order;
 use Magento\Store\Model\StoreManagerInterface;
 use Magento\Payment\Helper\Data as PaymentHelper;
@@ -38,6 +40,16 @@ use Magento\Framework\App\ObjectManager;
  */
 class Recreate
 {
+    /**
+     * The payment data a restored cart keeps: choices within the method, not what the shopper typed in
+     */
+    private const RESTORED_PAYMENT_CHOICES = [
+        DataAssignObserver::PAYMENT_ISSUER,
+        DataAssignObserver::CARD_TYPE,
+        DataAssignObserver::GIFTCARD_METHOD,
+        AttemptLimit::ATTEMPTS_KEY,
+    ];
+
     /**
      * @var CartRepositoryInterface
      */
@@ -527,17 +539,18 @@ class Recreate
                     $payment->setMethod($oldPaymentMethod);
                     $payment->setQuote($quote);
 
-                    // Copy additional payment data
-                    $additionalData = $oldQuote->getPayment()->getAdditionalInformation();
-                    if ($additionalData) {
-                        foreach ($additionalData as $key => $value) {
-                            $payment->setAdditionalInformation($key, $value);
-                        }
+                    // Copy the choices within the method; the shopper fills in the payment details again
+                    $additionalData = array_intersect_key(
+                        (array)$oldQuote->getPayment()->getAdditionalInformation(),
+                        array_flip(self::RESTORED_PAYMENT_CHOICES)
+                    );
+                    foreach ($additionalData as $key => $value) {
+                        $payment->setAdditionalInformation($key, $value);
                     }
 
                     $this->logger->addDebug('Second Chance: Payment method copied successfully', [
                         'method' => $oldPaymentMethod,
-                        'additional_data_keys' => $additionalData ? array_keys($additionalData) : []
+                        'additional_data_keys' => array_keys($additionalData)
                     ]);
                 } else {
                     $this->logger->addWarning('Second Chance: Payment method not available for this quote');

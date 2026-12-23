@@ -1078,7 +1078,8 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
                 // Log successful processing for key steps only
                 $this->logging->addDebug('SecondChance email sent successfully for step ' . $step . ', Order: ' . $order->getIncrementId());
 
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
+                // One record that fails must not stop the others or stay due
                 $this->logging->addError('SecondChance processing error for step ' . $step . ', Order: ' . $item->getOrderId() . ' - Error: ' . $e->getMessage());
                 $this->logging->addError('File: ' . $e->getFile() . ':' . $e->getLine());
                 $this->logging->addError('Stack trace: ' . $e->getTraceAsString());
