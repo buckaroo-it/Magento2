@@ -90,85 +90,72 @@ class PushStatusConfirmationTest extends TestCase
             ->with('giftcards', 1, self::KEY, true)
             ->willReturn($this->buckarooStatus(190, '300001011', '40.05', 'EUR'));
 
-        $this->assertTrue($this->confirms($this->formPush([
-            'brq_transactions' => self::INVITATION_KEY . ', ' . self::KEY . ',',
-        ])));
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ', ' . self::KEY . ',']);
+
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(self::KEY, $push->getTransactions());
     }
 
-    public function testConfirmsPushThatNamesSeveralTransactionsByAnEarlierOne(): void
+    /**
+     * Every delivery of a push has to be processed with the same key, also when a lookup fails once
+     */
+    public function testAnEarlierTransactionDoesNotConfirmThePush(): void
     {
-        $this->adapter->expects($this->exactly(2))
+        $this->adapter->expects($this->once())
             ->method('getTransactionStatus')
-            ->willReturnMap([
-                ['giftcards', 1, self::KEY, true, $this->buckarooStatus(890, '300001011', '40.05', 'EUR')],
-                ['giftcards', 1, self::INVITATION_KEY, true, $this->buckarooStatus(190, '300001011', '40.05', 'EUR')],
-            ]);
+            ->with('giftcards', 1, self::KEY, true)
+            ->willReturn($this->buckarooStatus(890, '300001011', '40.05', 'EUR'));
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]);
 
-        $this->assertTrue($this->confirms($this->formPush([
-            'brq_transactions' => self::INVITATION_KEY . ',' . self::KEY,
-        ])));
+        $this->assertRefused($push, 'reason: Buckaroo status 890');
     }
 
-    public function testRejectsPushThatNamesSeveralTransactionsWhenNoneMatches(): void
+    public function testRejectsPushThatNamesSeveralTransactionsWhenTheLookupOfThePaymentFails(): void
     {
-        $this->adapter->expects($this->exactly(2))
-            ->method('getTransactionStatus')
-            ->willReturnMap([
-                ['giftcards', 1, self::KEY, true, $this->buckarooStatus(890, '300001011', '40.05', 'EUR')],
-                ['giftcards', 1, self::INVITATION_KEY, true, $this->buckarooStatus(190, '300001011', '0.01', 'EUR')],
-            ]);
-
-        $this->assertRefused(
-            $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]),
-            'reason: ' . self::KEY . ': Buckaroo status 890; '
-            . self::INVITATION_KEY . ': invoice, amount or currency differ from Buckaroo'
-        );
-    }
-
-    public function testConfirmsPushThatNamesSeveralTransactionsWhenOneLookupFails(): void
-    {
-        $this->adapter->expects($this->exactly(2))
-            ->method('getTransactionStatus')
-            ->willReturnCallback(function (...$args) {
-                if ($args[2] === self::KEY) {
-                    throw new \RuntimeException('timeout');
-                }
-
-                return $this->buckarooStatus(190, '300001011', '40.05', 'EUR');
-            });
-
-        $this->assertTrue($this->confirms($this->formPush([
-            'brq_transactions' => self::INVITATION_KEY . ',' . self::KEY,
-        ])));
-    }
-
-    public function testRejectsPushWhenOneLookupFailsAndTheOtherDiffers(): void
-    {
-        $this->adapter->method('getTransactionStatus')
-            ->willReturnCallback(function (...$args) {
-                if ($args[2] === self::INVITATION_KEY) {
-                    throw new \RuntimeException('timeout');
-                }
-
-                return $this->buckarooStatus(890, '300001011', '40.05', 'EUR');
-            });
-
-        $this->assertRefused(
-            $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]),
-            'reason: ' . self::KEY . ': Buckaroo status 890; ' . self::INVITATION_KEY . ': timeout'
-        );
-    }
-
-    public function testRejectsPushThatNamesSeveralTransactionsWhenEveryLookupFails(): void
-    {
-        $this->adapter->expects($this->exactly(2))
+        $this->adapter->expects($this->once())
             ->method('getTransactionStatus')
             ->willThrowException(new \RuntimeException('timeout'));
 
         $this->assertRefused(
             $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]),
-            'reason: status lookup failed: ' . self::KEY . ': timeout; ' . self::INVITATION_KEY . ': timeout'
+            'reason: status lookup failed: timeout'
         );
+    }
+
+    #[DataProvider('notLookedUpProvider')]
+    public function testPushThatIsNotLookedUpIsProcessedWithTheKeyOfThePaymentToo(array $fields): void
+    {
+        $this->adapter->expects($this->never())->method('getTransactionStatus');
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY] + $fields);
+
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(self::KEY, $push->getTransactions());
+    }
+
+    public static function notLookedUpProvider(): array
+    {
+        return [
+            'pending' => [['brq_statuscode' => '791']],
+            'failed'  => [['brq_statuscode' => '490']],
+            'refund'  => [['brq_amount_credit' => '40.05']],
+        ];
+    }
+
+    #[DataProvider('oneTransactionProvider')]
+    public function testPushWithOneTransactionIsProcessedWithItsKey(string $transactions): void
+    {
+        $this->adapter->method('getTransactionStatus')
+            ->with('giftcards', 1, self::KEY, true)
+            ->willReturn($this->buckarooStatus(190, '300001011', '40.05', 'EUR'));
+        $push = $this->formPush(['brq_transactions' => $transactions]);
+
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(self::KEY, $push->getTransactions());
+    }
+
+    public static function oneTransactionProvider(): array
+    {
+        return ['key' => [self::KEY], 'space' => [' ' . self::KEY], 'comma' => [self::KEY . ',']];
     }
 
     public function testRejectsSuccessPushWithoutTransactionKey(): void
