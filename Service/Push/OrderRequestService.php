@@ -195,10 +195,7 @@ class OrderRequestService
      */
     protected function getOrderByTransactionKey($pushRequest)
     {
-        $trxId = $this->getTransactionKey($pushRequest);
-
-        $this->transaction->load($trxId, 'txn_id');
-        $order = $this->transaction->getOrder();
+        $order = $this->getOrderByPaymentTransaction($pushRequest);
 
         if (!$order || !$order->getId()) {
             $order = $this->getOrderByKlarnaReservationNumber($pushRequest);
@@ -213,6 +210,60 @@ class OrderRequestService
         }
 
         return $order;
+    }
+
+    /**
+     * Get the order of the payment transaction that is stored under a key of the push
+     *
+     * @param PushRequestInterface $pushRequest
+     *
+     * @return Order|null
+     */
+    private function getOrderByPaymentTransaction($pushRequest)
+    {
+        $trxId = $this->getTransactionKey($pushRequest);
+
+        $this->transaction->load($trxId, 'txn_id');
+        $order = $this->transaction->getOrder();
+
+        if ((!$order || !$order->getId()) && $this->hasOtherKlarnaDataRequestKey($pushRequest, $trxId)) {
+            // A Klarna payment can be stored under its data request key. The transaction keeps the
+            // order of the first lookup, so it is resolved again for the second one.
+            $this->transaction->load($pushRequest->getDatarequest(), 'txn_id');
+            $this->transaction->setOrder();
+            $order = $this->transaction->getOrder();
+        }
+
+        return $order;
+    }
+
+    /**
+     * Whether a Klarna push carries a data request key that was not used for the lookup yet
+     *
+     * @param PushRequestInterface $pushRequest
+     * @param string               $usedKey
+     *
+     * @return bool
+     */
+    private function hasOtherKlarnaDataRequestKey($pushRequest, string $usedKey): bool
+    {
+        $dataRequestKey = (string)$pushRequest->getDatarequest();
+        if ($dataRequestKey === '' || $dataRequestKey === $usedKey) {
+            return false;
+        }
+
+        $services = [
+            $pushRequest->getPrimaryService(),
+            $pushRequest->getTransactionMethod(),
+            $pushRequest->getPaymentMethod(),
+        ];
+        foreach ($services as $service) {
+            if (is_string($service) && stripos($service, 'klarna') === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -306,7 +357,8 @@ class OrderRequestService
             $trxId = $pushRequest->getTransactions();
         }
 
-        if (!empty($pushRequest->getDatarequest())) {
+        // A data request key identifies the order only when the push names no transaction.
+        if ($trxId === '' && !empty($pushRequest->getDatarequest())) {
             $trxId = $pushRequest->getDatarequest();
         }
 

@@ -28,6 +28,7 @@ use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Invoice;
 use Magento\Sales\Model\Order\Payment\Transaction;
 use Magento\Sales\Model\OrderFactory;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -170,13 +171,140 @@ class OrderRequestServiceTest extends TestCase
         $this->assertSame($trxOrder, $this->service->order);
     }
 
-    public function testDataRequestKeyOverridesTransactionsKey(): void
+    public function testTransactionsKeyIsUsedWhenThePushAlsoHasADataRequestKey(): void
     {
+        $trxOrder = $this->orderWithId(3);
+        $this->order->method('getId')->willReturn(null);
+        $this->transaction->expects($this->once())->method('load')->with('TRX-1', 'txn_id');
+        $this->transaction->method('getOrder')->willReturn($trxOrder);
+
+        $result = $this->service->getOrderByRequest(
+            $this->push(['brq_transactions' => 'TRX-1', 'brq_datarequest' => 'DR-1'])
+        );
+
+        $this->assertSame($trxOrder, $result);
+    }
+
+    public function testDataRequestKeyIsUsedWhenThePushHasNoTransactionsKey(): void
+    {
+        $trxOrder = $this->orderWithId(3);
         $this->order->method('getId')->willReturn(null);
         $this->transaction->expects($this->once())->method('load')->with('DR-1', 'txn_id');
-        $this->transaction->method('getOrder')->willReturn($this->orderWithId(3));
+        $this->transaction->method('getOrder')->willReturn($trxOrder);
 
-        $this->service->getOrderByRequest($this->push(['brq_transactions' => 'TRX-1', 'brq_datarequest' => 'DR-1']));
+        $result = $this->service->getOrderByRequest($this->push(['brq_datarequest' => 'DR-1']));
+
+        $this->assertSame($trxOrder, $result);
+    }
+
+    public function testOrderNumberIsReadAsItWasSigned(): void
+    {
+        $this->order->method('getId')->willReturnOnConsecutiveCalls(null, 7);
+        $this->order->expects($this->once())->method('loadByIncrementId')->with('300001154');
+        $this->transaction->expects($this->never())->method('load');
+
+        $this->service->getOrderByRequest($this->push([
+            'brq_ordernumber'  => '30000115&#52;',
+            'brq_transactions' => 'TRX-1',
+            'brq_datarequest'  => 'DR-1',
+        ]));
+    }
+
+    #[DataProvider('klarnaPushProvider')]
+    public function testKlarnaPushFallsBackToItsDataRequestKey(array $klarnaField): void
+    {
+        $klarnaOrder = $this->orderWithId(4);
+        $this->order->method('getId')->willReturn(null);
+        $loaded = $this->transactionThatKeepsItsOrder(['DR-1' => $klarnaOrder]);
+        $this->klarnaKpOrderService->expects($this->never())->method('getOrderByReservationNumber');
+        $this->klarnaMorOrderService->expects($this->never())->method('getOrderByDataRequestKey');
+
+        $result = $this->service->getOrderByRequest(
+            $this->push(['brq_transactions' => 'TRX-1', 'brq_datarequest' => 'DR-1'] + $klarnaField)
+        );
+
+        $this->assertSame($klarnaOrder, $result);
+        $this->assertSame(['TRX-1', 'DR-1'], $loaded->getArrayCopy());
+    }
+
+    /**
+     * A transaction model that, like the real one, keeps the order of its first lookup until it is resolved again
+     *
+     * @param array<string, Order> $ordersByKey
+     *
+     * @return \ArrayObject The keys that were loaded
+     */
+    private function transactionThatKeepsItsOrder(array $ordersByKey): \ArrayObject
+    {
+        $loaded = new \ArrayObject();
+        $kept = null;
+        $resolve = static function () use ($loaded, $ordersByKey) {
+            $keys = $loaded->getArrayCopy();
+            return $ordersByKey[end($keys)] ?? false;
+        };
+        $this->transaction->method('load')->willReturnCallback(
+            function (string $key, string $field) use ($loaded) {
+                $this->assertSame('txn_id', $field);
+                $loaded->append($key);
+                return $this->transaction;
+            }
+        );
+        $this->transaction->method('setOrder')->willReturnCallback(
+            function () use (&$kept, $resolve) {
+                $kept = $resolve();
+                return $this->transaction;
+            }
+        );
+        $this->transaction->method('getOrder')->willReturnCallback(
+            static function () use (&$kept, $resolve) {
+                if ($kept === null) {
+                    $kept = $resolve();
+                }
+                return $kept;
+            }
+        );
+
+        return $loaded;
+    }
+
+    public static function klarnaPushProvider(): array
+    {
+        return [
+            'primary service'    => [['brq_primary_service' => 'klarna']],
+            'transaction method' => [['brq_transaction_method' => 'KlarnaKp']],
+            'payment method'     => [['brq_payment_method' => 'klarna']],
+        ];
+    }
+
+    #[DataProvider('noDataRequestFallbackProvider')]
+    public function testDataRequestKeyIsNotUsedAsASecondTransactionKey(array $push): void
+    {
+        $this->order->method('getId')->willReturn(null);
+        $this->transaction->expects($this->once())->method('load')->with($push['brq_transactions'], 'txn_id');
+        $this->transaction->method('getOrder')->willReturn($this->orderWithId(null));
+        $this->klarnaMorOrderService->method('getOrderByDataRequestKey')->willReturn(null);
+        $this->klarnaMorOrderService->method('getOrderByPendingDataRequestPushKey')->willReturn(null);
+
+        $this->expectException(BuckarooException::class);
+        $this->expectExceptionMessage('There was no order found by transaction Id');
+
+        $this->service->getOrderByRequest($this->push($push));
+    }
+
+    public static function noDataRequestFallbackProvider(): array
+    {
+        return [
+            'another method'          => [[
+                'brq_transactions' => 'TRX-1', 'brq_datarequest' => 'DR-1', 'brq_transaction_method' => 'visa',
+            ]],
+            'no method'               => [['brq_transactions' => 'TRX-1', 'brq_datarequest' => 'DR-1']],
+            'method contains klarna'  => [[
+                'brq_transactions' => 'TRX-1', 'brq_datarequest' => 'DR-1', 'brq_transaction_method' => 'notklarna',
+            ]],
+            'klarna, same key'        => [[
+                'brq_transactions' => 'TRX-1', 'brq_datarequest' => 'TRX-1', 'brq_primary_service' => 'klarna',
+            ]],
+        ];
     }
 
     public function testRefundTransactionKeyOverridesOtherKeys(): void
