@@ -32,6 +32,8 @@ class PushStatusConfirmationTest extends TestCase
 {
     private const KEY = 'E213D80EA4D342EF9F8D9D11023614A0';
 
+    private const INVITATION_KEY = '77DC05614CDB4247935CF8D839BD6300';
+
     /** @var BuckarooAdapter&MockObject */
     private $adapter;
 
@@ -81,11 +83,87 @@ class PushStatusConfirmationTest extends TestCase
         $this->assertFalse($this->confirms($this->formPush()));
     }
 
+    public function testConfirmsPushThatNamesSeveralTransactionsByThePayment(): void
+    {
+        $this->adapter->expects($this->once())
+            ->method('getTransactionStatus')
+            ->with('giftcards', 1, self::KEY, true)
+            ->willReturn($this->buckarooStatus(190, '300001011', '40.05', 'EUR'));
+
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ', ' . self::KEY . ',']);
+
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(self::KEY, $push->getTransactions());
+    }
+
+    /**
+     * Every delivery of a push has to be processed with the same key, also when a lookup fails once
+     */
+    public function testAnEarlierTransactionDoesNotConfirmThePush(): void
+    {
+        $this->adapter->expects($this->once())
+            ->method('getTransactionStatus')
+            ->with('giftcards', 1, self::KEY, true)
+            ->willReturn($this->buckarooStatus(890, '300001011', '40.05', 'EUR'));
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]);
+
+        $this->assertRefused($push, 'reason: Buckaroo status 890');
+    }
+
+    public function testRejectsPushThatNamesSeveralTransactionsWhenTheLookupOfThePaymentFails(): void
+    {
+        $this->adapter->expects($this->once())
+            ->method('getTransactionStatus')
+            ->willThrowException(new \RuntimeException('timeout'));
+
+        $this->assertRefused(
+            $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY]),
+            'reason: status lookup failed: timeout'
+        );
+    }
+
+    #[DataProvider('notLookedUpProvider')]
+    public function testPushThatIsNotLookedUpIsProcessedWithTheKeyOfThePaymentToo(array $fields): void
+    {
+        $this->adapter->expects($this->never())->method('getTransactionStatus');
+        $push = $this->formPush(['brq_transactions' => self::INVITATION_KEY . ',' . self::KEY] + $fields);
+
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(self::KEY, $push->getTransactions());
+    }
+
+    public static function notLookedUpProvider(): array
+    {
+        return [
+            'pending' => [['brq_statuscode' => '791']],
+            'failed'  => [['brq_statuscode' => '490']],
+            'refund'  => [['brq_amount_credit' => '40.05']],
+        ];
+    }
+
+    #[DataProvider('oneTransactionProvider')]
+    public function testPushWithOneTransactionIsProcessedWithItsKey(string $transactions): void
+    {
+        $this->adapter->method('getTransactionStatus')
+            ->with('giftcards', 1, self::KEY, true)
+            ->willReturn($this->buckarooStatus(190, '300001011', '40.05', 'EUR'));
+        $push = $this->formPush(['brq_transactions' => $transactions]);
+
+        $this->assertTrue($this->confirms($push));
+        $this->assertSame(self::KEY, $push->getTransactions());
+    }
+
+    public static function oneTransactionProvider(): array
+    {
+        return ['key' => [self::KEY], 'space' => [' ' . self::KEY], 'comma' => [self::KEY . ',']];
+    }
+
     public function testRejectsSuccessPushWithoutTransactionKey(): void
     {
         $this->adapter->expects($this->never())->method('getTransactionStatus');
 
         $this->assertFalse($this->confirms($this->formPush(['brq_transactions' => ''])));
+        $this->assertFalse($this->confirms($this->formPush(['brq_transactions' => ' , '])));
     }
 
     public function testRejectsPushWhoseStatusIsNotOnlyDigits(): void
@@ -131,7 +209,20 @@ class PushStatusConfirmationTest extends TestCase
         $this->assertTrue($this->confirms($this->createMock(JsonPushRequest::class)));
     }
 
-    private function confirms($request): bool
+    private function assertRefused(HttppostPushRequest $request, string $reason): void
+    {
+        $logger = $this->createMock(BuckarooLoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('addDebug')
+            ->with($this->logicalAnd(
+                $this->stringContains('Push not confirmed by Buckaroo | order: 300001011 | '),
+                $this->stringEndsWith($reason)
+            ));
+
+        $this->assertFalse($this->confirms($request, $logger));
+    }
+
+    private function confirms($request, ?BuckarooLoggerInterface $logger = null): bool
     {
         $payment = $this->createMock(Payment::class);
         $payment->method('getMethod')->willReturn('buckaroo_magento2_giftcards');
@@ -147,7 +238,7 @@ class PushStatusConfirmationTest extends TestCase
         return (new PushStatusConfirmation(
             $this->adapter,
             new TransactionMode(),
-            $this->createMock(BuckarooLoggerInterface::class)
+            $logger ?? $this->createMock(BuckarooLoggerInterface::class)
         ))->confirms($order, $request);
     }
 

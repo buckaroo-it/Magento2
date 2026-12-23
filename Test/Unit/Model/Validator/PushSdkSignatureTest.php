@@ -10,7 +10,11 @@ use Buckaroo\Magento2\Model\Adapter\BuckarooAdapter;
 use Buckaroo\Magento2\Model\ConfigProvider\Account;
 use Buckaroo\Magento2\Model\ConfigProvider\Factory;
 use Buckaroo\Magento2\Model\RequestPush\JsonPushRequest;
+use Buckaroo\Magento2\Helper\Data;
 use Buckaroo\Magento2\Logging\BuckarooLoggerInterface;
+use Buckaroo\Magento2\Model\RequestPush\HttppostPushRequest;
+use Buckaroo\Magento2\Model\RequestPush\RequestPushFactory;
+use Buckaroo\Magento2\Model\Validator\Push;
 use Buckaroo\Magento2\Model\Validator\PushSDK;
 use Buckaroo\Magento2\Service\Push\RequestUriResolver;
 use Buckaroo\Magento2\Service\Store\PushUrlBuilder;
@@ -18,7 +22,9 @@ use Buckaroo\Magento2\Test\BaseTest;
 use Laminas\Uri\Http as HttpUri;
 use Magento\Framework\Encryption\Encryptor;
 use Magento\Framework\Locale\Resolver;
+use Magento\Framework\ObjectManagerInterface;
 use Magento\Framework\Webapi\Request;
+use Magento\Framework\Webapi\Rest\Request as RestRequest;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
 
@@ -42,7 +48,8 @@ class PushSdkSignatureTest extends BaseTest
             $payload = [
                 $root => ['Invoice' => 'OTHER-ORDER', 'Status' => ['Code' => ['Code' => 190]]],
                 'brq_statuscode' => '690',
-                'brq_signature' => sha1('brq_statuscode=690' . self::SECRET),
+                'brq_websitekey' => self::WEBSITE,
+                'brq_signature' => sha1('brq_statuscode=690brq_websitekey=' . self::WEBSITE . self::SECRET),
             ];
             foreach ([false, '', null] as $header) {
                 $this->assertFalse($this->request($payload, $header)->validate(), $root);
@@ -59,7 +66,8 @@ class PushSdkSignatureTest extends BaseTest
 
             $payload[$root]['Status']['Code']['Code'] = 190;
             $payload['brq_statuscode'] = '690';
-            $payload['brq_signature'] = sha1('brq_statuscode=690' . self::SECRET);
+            $payload['brq_websitekey'] = self::WEBSITE;
+            $payload['brq_signature'] = sha1('brq_statuscode=690brq_websitekey=' . self::WEBSITE . self::SECRET);
             $this->assertFalse($this->request($payload, $header)->validate(), $root);
         }
     }
@@ -86,13 +94,53 @@ class PushSdkSignatureTest extends BaseTest
     {
         $payload = [
             'Brq_statuscode' => '190',
-            'Brq_Signature' => sha1('Brq_statuscode=190' . self::SECRET),
+            'Brq_websitekey' => self::WEBSITE,
+            'Brq_Signature' => sha1('Brq_statuscode=190Brq_websitekey=' . self::WEBSITE . self::SECRET),
         ];
         $adapter = $this->adapter();
         $this->assertTrue($adapter->validate($payload, null, null));
 
         $payload['brq_statuscode'] = '690';
         $this->assertFalse($adapter->validate($payload, null, null));
+    }
+
+    /**
+     * The refund push of a VVV gift card has a field name with a space
+     */
+    public function testAFormPushWithASpaceInAFieldNameIsAccepted(): void
+    {
+        $field = 'brq_SERVICE_vvvgiftcard_Additional Info';
+        $signature = sha1(
+            'brq_amount_credit=10.00' . $field . '=Giftcard email sentbrq_statuscode=190brq_websitekey='
+            . self::WEBSITE . self::SECRET
+        );
+        $body = 'brq_amount_credit=10.00&' . $field . '=Giftcard+email+sent&brq_statuscode=190&brq_websitekey='
+            . self::WEBSITE . '&brq_signature=' . $signature;
+
+        $push = $this->formPush($body);
+        $this->assertTrue($push->validate());
+        $this->assertSame('190', $push->getStatusCode());
+        $this->assertSame('10.00', $push->getAmountCredit());
+
+        $this->assertFalse($this->formPush(str_replace('=10.00', '=99.00', $body))->validate());
+        $this->assertFalse($this->formPush(str_replace('Additional Info', 'Additional_Info', $body))->validate());
+    }
+
+    private function formPush(string $body): HttppostPushRequest
+    {
+        parse_str($body, $postData);
+        $request = $this->createStub(RestRequest::class);
+        $request->method('getContentType')->willReturn('application/x-www-form-urlencoded');
+        $request->method('getContent')->willReturn($body);
+        $request->method('getPostValue')->willReturn($postData);
+        $logger = $this->createStub(BuckarooLoggerInterface::class);
+        $validator = new Push($this->createStub(Data::class), $logger, $this->adapter());
+        $objectManager = $this->createStub(ObjectManagerInterface::class);
+        $objectManager->method('create')->willReturnCallback(
+            static fn(string $type, array $arguments) => new $type($arguments['requestData'], $validator)
+        );
+
+        return (new RequestPushFactory($objectManager, $request, $logger))->create();
     }
 
     public function testSdkRejectsMalformedInputThroughMagentoValidator(): void

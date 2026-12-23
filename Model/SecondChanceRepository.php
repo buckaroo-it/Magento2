@@ -65,6 +65,7 @@ use Buckaroo\Magento2\Service\Sales\Quote\Recreate as QuoteRecreateService;
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  * @SuppressWarnings(PHPMD.ExcessiveParameterList)
  * @SuppressWarnings(PHPMD.ExcessiveClassComplexity)
+ * @SuppressWarnings(PHPMD.CookieAndSessionMisuse)
  */
 class SecondChanceRepository implements SecondChanceRepositoryInterface
 {
@@ -1078,7 +1079,8 @@ class SecondChanceRepository implements SecondChanceRepositoryInterface
                 // Log successful processing for key steps only
                 $this->logging->addDebug('SecondChance email sent successfully for step ' . $step . ', Order: ' . $order->getIncrementId());
 
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
+                // One record that fails must not stop the others or stay due
                 $this->logging->addError('SecondChance processing error for step ' . $step . ', Order: ' . $item->getOrderId() . ' - Error: ' . $e->getMessage());
                 $this->logging->addError('File: ' . $e->getFile() . ':' . $e->getLine());
                 $this->logging->addError('Stack trace: ' . $e->getTraceAsString());

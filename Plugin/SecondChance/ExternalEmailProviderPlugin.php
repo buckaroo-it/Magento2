@@ -114,7 +114,7 @@ class ExternalEmailProviderPlugin
      * @param int $step
      *
      * @return void
-     * @throws \Exception
+     * @throws \Throwable
      * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      */
     public function aroundSendMail(
@@ -148,31 +148,23 @@ class ExternalEmailProviderPlugin
 
             // External provider failed
             $this->logger->addError("{$providerName} failed to send email");
-
-            // Check if fallback is enabled
-            if ($this->externalEmailConfig->isFallbackEnabled($storeId)) {
-                $this->logger->addDebug("Fallback: Using Magento mail for order {$order->getIncrementId()}");
-                return $proceed($order, $secondChance, $step);
-            }
-
-            // Fallback disabled: do not send through Magento mail; fail like the exception path does
-            throw new LocalizedException(__(
+            $failure = new LocalizedException(__(
                 '%1 failed and fallback is disabled: %2',
                 $providerName,
                 $result['error'] ?? 'Unknown error'
             ));
-        } catch (\Exception $e) {
-            // Log error
+        } catch (\Throwable $e) {
             $this->logger->addError('External email provider error: ' . $e->getMessage());
-
-            // Check if fallback is enabled
-            if ($this->externalEmailConfig->isFallbackEnabled($storeId)) {
-                $this->logger->addDebug("Fallback: Using Magento mail after exception for order {$order->getIncrementId()}");
-                return $proceed($order, $secondChance, $step);
-            }
-
-            throw $e;
+            $failure = $e;
         }
+
+        // Outside the try block, so a Magento mail that fails is not sent a second time
+        if ($this->externalEmailConfig->isFallbackEnabled($storeId)) {
+            $this->logger->addDebug("Fallback: Using Magento mail for order {$order->getIncrementId()}");
+            return $proceed($order, $secondChance, $step);
+        }
+
+        throw $failure;
     }
 
     /**

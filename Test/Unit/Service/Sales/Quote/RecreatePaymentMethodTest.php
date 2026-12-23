@@ -100,6 +100,48 @@ class RecreatePaymentMethodTest extends TestCase
         $this->assertSame(['issuer' => 'INGBNL2A'], $newPayment->getData('additional_information'));
     }
 
+    public function testOnlyTheChoicesAndThePluginDataAreCopied(): void
+    {
+        $this->methodAvailable(true);
+        $newPayment = $this->payment();
+        $kept = [
+            'issuer' => 'INGBNL2A',
+            'card_type' => 'visa',
+            'giftcard_method' => 'vvvgiftcard',
+            'buckaroo_giftcard_failed_attempts' => 2,
+            'buckaroo_cancel_order_id' => 101,
+            'buckaroo_spam_limit_reached_buckaroo_magento2_ideal' => true,
+            'buckaroo_spam_limit_reached_buckaroo_magento2_giftcards' => true,
+        ];
+        $oldPayment = $this->payment([
+            'method' => 'buckaroo_magento2_ideal',
+            'additional_information' => $kept + [
+                'customer_iban' => 'NL00TEST0123456789',
+                'customer_account_name' => 'J. Jansen',
+                'customer_DoB' => '01/01/1990',
+                'customer_telephone' => '0612345678',
+                'customer_encrypteddata' => 'session',
+                'buckaroo_original_transaction_key' => 'ABC123',
+            ],
+        ]);
+
+        $this->merge($this->quote($oldPayment), $this->quote($newPayment));
+
+        $this->assertSame('buckaroo_magento2_ideal', $newPayment->getMethod());
+        $this->assertSame($kept, $newPayment->getData('additional_information'));
+    }
+
+    public function testMethodWithoutAdditionalInformationIsCopied(): void
+    {
+        $this->methodAvailable(true);
+        $newPayment = $this->payment();
+
+        $this->merge($this->quote($this->payment(['method' => 'buckaroo_magento2_ideal'])), $this->quote($newPayment));
+
+        $this->assertSame('buckaroo_magento2_ideal', $newPayment->getMethod());
+        $this->assertEmpty($newPayment->getData('additional_information'));
+    }
+
     public function testUnavailableMethodIsNotSet(): void
     {
         $this->methodAvailable(false);

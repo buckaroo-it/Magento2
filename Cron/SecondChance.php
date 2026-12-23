@@ -75,7 +75,7 @@ class SecondChance
             foreach ($stores as $store) {
                 $this->processStore($store);
             }
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->logging->addError(__METHOD__ . '|SecondChance cron execution failed: ' . $e->getMessage());
             $this->logging->addError(__METHOD__ . '|Error file: ' . $e->getFile() . ':' . $e->getLine());
         }
@@ -94,7 +94,7 @@ class SecondChance
         foreach ([Collection::STEP_SECOND_EMAIL, Collection::STEP_FIRST_EMAIL] as $step) {
             try {
                 $this->secondChanceRepository->getSecondChanceCollection($step, $store);
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $this->logging->addError(
                     __METHOD__ . '|Error processing step ' . $step
                     . ' for store ' . $store->getId()

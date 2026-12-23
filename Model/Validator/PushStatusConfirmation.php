@@ -63,8 +63,8 @@ class PushStatusConfirmation
      * Whether the push may be processed for this order
      *
      * Only form pushes that report a successful payment are looked up. Buckaroo must report the
-     * same transaction as paid, for the same invoice, amount and currency. When the lookup fails
-     * the push is refused, so Buckaroo sends it again later.
+     * payment as paid, for the same invoice, amount and currency. When the lookup fails the push is
+     * refused, so Buckaroo sends it again later.
      *
      * @param OrderInterface       $order
      * @param PushRequestInterface $request
@@ -87,11 +87,16 @@ class PushStatusConfirmation
             return $this->refuse($order, 'status code is not a number');
         }
 
+        // Every push about a payment is processed with the same key, whatever its status
+        $transactionKey = $this->paymentKey($request);
+        if ($transactionKey !== '') {
+            $request->setTransactions($transactionKey);
+        }
+
         if ((int)$statusCode !== self::STATUS_SUCCESS || !empty($request->getAmountCredit())) {
             return true;
         }
 
-        $transactionKey = (string)$request->getTransactions();
         if ($transactionKey === '') {
             // Data request pushes (Klarna reservations) have no transaction to look up.
             if (!empty($request->getDatarequest())) {
@@ -101,6 +106,43 @@ class PushStatusConfirmation
             return $this->refuse($order, 'no transaction key');
         }
 
+        return $this->confirmsTransaction($order, $request, $transactionKey);
+    }
+
+    /**
+     * The transaction key of the payment the push reports
+     *
+     * A push can name several transactions (e.g. a PayPerEmail payment names the invitation and
+     * the payment); the last one is the payment.
+     *
+     * @param PushRequestInterface $request
+     *
+     * @return string
+     */
+    private function paymentKey(PushRequestInterface $request): string
+    {
+        $keys = array_filter(
+            array_map('trim', explode(',', (string)$request->getTransactions())),
+            static fn (string $key): bool => $key !== ''
+        );
+
+        return (string)end($keys);
+    }
+
+    /**
+     * Whether Buckaroo confirms the payment the push reports
+     *
+     * @param OrderInterface       $order
+     * @param PushRequestInterface $request
+     * @param string               $transactionKey
+     *
+     * @return bool
+     */
+    private function confirmsTransaction(
+        OrderInterface $order,
+        PushRequestInterface $request,
+        string $transactionKey
+    ): bool {
         $payment = $order->getPayment();
         try {
             $status = $this->adapter->getTransactionStatus(
@@ -113,35 +155,38 @@ class PushStatusConfirmation
             return $this->refuse($order, 'status lookup failed: ' . $exception->getMessage());
         }
 
-        return $this->matchesBuckaroo($order, $status, $request);
+        $mismatch = $this->mismatch($status, $request);
+        if ($mismatch !== null) {
+            return $this->refuse($order, $mismatch);
+        }
+
+        return true;
     }
 
     /**
-     * Whether Buckaroo reports the transaction as paid, for the invoice, amount and currency of the push
+     * Why Buckaroo's status does not confirm the push
      *
-     * @param OrderInterface       $order
+     * Null when Buckaroo reports the transaction as paid, for the invoice, amount and currency of the push.
+     *
      * @param TransactionResponse  $status
      * @param PushRequestInterface $request
      *
-     * @return bool
+     * @return string|null
      */
-    private function matchesBuckaroo(
-        OrderInterface $order,
-        TransactionResponse $status,
-        PushRequestInterface $request
-    ): bool {
+    private function mismatch(TransactionResponse $status, PushRequestInterface $request): ?string
+    {
         if ($status->getStatusCode() !== self::STATUS_SUCCESS) {
-            return $this->refuse($order, 'Buckaroo status ' . (string)$status->getStatusCode());
+            return 'Buckaroo status ' . $status->getStatusCode();
         }
 
         if (strcasecmp($status->getInvoice(), (string)$request->getInvoiceNumber()) !== 0
             || strcasecmp($status->getCurrency(), (string)$request->getCurrency()) !== 0
             || !$this->sameAmount($status->getAmount(), (string)$request->getAmount())
         ) {
-            return $this->refuse($order, 'invoice, amount or currency differ from Buckaroo');
+            return 'invoice, amount or currency differ from Buckaroo';
         }
 
-        return true;
+        return null;
     }
 
     /**

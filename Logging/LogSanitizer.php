@@ -44,7 +44,7 @@ class LogSanitizer
         'cvc', 'cvv', 'expirydate', 'paymentdata', 'paymenttoken', 'token', 'birthdate',
         'dateofbirth', 'socialsecuritynumber', 'identificationnumber', 'chamberofcommerce',
         'vatnumber', 'customer', 'billing', 'shipping', 'billingcustomer', 'shippingcustomer',
-        'address', 'secretkey', 'websitekey', 'password',
+        'address', 'secretkey', 'websitekey', 'password', 'signature', 'vouchercode', 'voucher_code',
     ];
 
     /**
@@ -53,7 +53,7 @@ class LogSanitizer
     private const PII_KEY_FRAGMENTS = [
         'iban', 'bic', 'email', 'phone', 'street', 'firstname', 'lastname', 'billing_', 'shipping_',
         'customer_', 'cardnumber', 'card_number', 'housenumber', 'zipcode', 'postalcode', 'birthdate',
-        'initials', 'ipaddress',
+        'initials', 'ipaddress', 'address_line', 'admin_area', 'postal_code',
     ];
 
     /**

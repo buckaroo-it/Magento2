@@ -16,7 +16,7 @@ namespace Buckaroo\Magento2\Service\EmailProvider\Transport;
 use Buckaroo\Magento2\Model\ConfigProvider\ExternalEmailProvider as EmailProviderConfig;
 use Buckaroo\Magento2\Logging\Log;
 use Magento\Framework\Exception\MailException;
-use Symfony\Component\Mailer\Mailer;
+use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
 use Symfony\Component\Mime\Email;
 use Symfony\Component\Mime\Address;
@@ -46,7 +46,7 @@ class SmtpTransport implements TransportInterface
     }
 
     /**
-     * Send email via SMTP using Symfony Mailer
+     * Send email via SMTP using the Symfony SMTP transport
      *
      * @param array $emailData
      * @param int|null $storeId
@@ -60,8 +60,8 @@ class SmtpTransport implements TransportInterface
             $transport = $this->createTransport($storeId);
             $email = $this->createEmail($emailData, $storeId);
 
-            $mailer = new Mailer($transport);
-            $sentMessage = $mailer->send($email);
+            // The transport returns the sent message, the Symfony mailer does not
+            $sentMessage = $transport->send($email);
 
             return $this->buildSuccessResponse($sentMessage, $storeId);
         } catch (\Exception $e) {
@@ -76,7 +76,7 @@ class SmtpTransport implements TransportInterface
      * @return EsmtpTransport
      * @throws \InvalidArgumentException
      */
-    private function createTransport($storeId): EsmtpTransport
+    protected function createTransport($storeId): EsmtpTransport
     {
         $host = $this->config->getSmtpHost($storeId);
         $port = $this->config->getSmtpPort($storeId);
@@ -147,15 +147,14 @@ class SmtpTransport implements TransportInterface
     /**
      * Build success response
      *
-     * @param mixed $sentMessage
+     * @param SentMessage|null $sentMessage
      * @param int|null $storeId
      * @return array
      */
-    private function buildSuccessResponse($sentMessage, $storeId): array
+    private function buildSuccessResponse(?SentMessage $sentMessage, $storeId): array
     {
         $providerName = $this->config->getProviderName($storeId) ?? 'SMTP Provider';
-        $messageId = method_exists($sentMessage, 'getMessageId') ?
-                     $sentMessage->getMessageId() : null;
+        $messageId = $sentMessage !== null ? $sentMessage->getMessageId() : null;
 
         return [
             'success' => true,

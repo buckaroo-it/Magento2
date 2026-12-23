@@ -98,7 +98,7 @@ class RequestPushFactory
      */
     public function createFromFormPost(): PushRequestInterface
     {
-        $postData = $this->request->getPostValue();
+        $postData = $this->getPostedFields();
         $this->logger->addDebug(sprintf(
             '[PUSH] | [Factory] | [%s:%s] - Create HTTP Post Request Object | request: %s',
             __METHOD__,
@@ -110,5 +110,36 @@ class RequestPushFactory
             HttppostPushRequest::class,
             ['requestData' => $postData]
         );
+    }
+
+    /**
+     * The posted fields with their names as Buckaroo sent them
+     *
+     * PHP replaces characters such as a space or a dot in a field name by an underscore, while the
+     * signature is calculated over the names as they were sent. Keep the names as they are after this.
+     *
+     * @return array
+     */
+    private function getPostedFields(): array
+    {
+        $postData = (array)$this->request->getPostValue();
+        $body = (string)$this->request->getContent();
+
+        $parsedBody = [];
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        parse_str($body, $parsedBody);
+
+        // Another content type, or fields that were changed after PHP read them: use what was posted
+        if ($parsedBody !== $postData) {
+            return $postData;
+        }
+
+        $fields = [];
+        foreach (array_filter(explode('&', $body), 'strlen') as $pair) {
+            [$name, $value] = explode('=', $pair, 2) + [1 => ''];
+            $fields[urldecode($name)] = urldecode($value);
+        }
+
+        return $fields;
     }
 }

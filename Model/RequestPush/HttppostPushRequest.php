@@ -46,7 +46,14 @@ class HttppostPushRequest extends AbstractPushRequest implements PushRequestInte
         /** Magento may add the SID session parameter, depending on the store configuration.
          * We don't need or want to use this parameter, so remove it from the retrieved post data. */
         unset($requestData['SID']);
-        $this->request = array_change_key_case($requestData);
+        // Read each value as it was signed: the signature covers the decoded value.
+        $this->request = array_map(
+            static function ($value) {
+                // phpcs:ignore Magento2.Functions.DiscouragedFunction -- same decoding as the signature check
+                return is_string($value) ? html_entity_decode($value) : $value;
+            },
+            array_change_key_case($requestData)
+        );
         $this->validator = $validator;
     }
 
