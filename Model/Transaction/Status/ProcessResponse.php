@@ -163,21 +163,12 @@ class ProcessResponse implements ResetAfterRequestInterface
 
     /**
      * Handle state when failed
+     *
+     * The order itself is cancelled and saved by the push, or by the caller through Model\Service\Order.
      */
     protected function handleFailed()
     {
-        $this->cancelOrder();
         $this->restoreQuote();
-    }
-
-    /**
-     * Cancel order when failed
-     */
-    protected function cancelOrder()
-    {
-        if (!$this->order->isCanceled()) {
-            $this->order->cancel();
-        }
     }
 
     /**
