@@ -126,6 +126,84 @@ class PushSdkSignatureTest extends BaseTest
         $this->assertFalse($this->formPush(str_replace('Additional Info', 'Additional_Info', $body))->validate());
     }
 
+    /**
+     * @dataProvider creditManagementLinks
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('creditManagementLinks')]
+    public function testAFormMessageWithACreditManagementLinkIsAccepted(string $field, string $link): void
+    {
+        $fields = ['brq_amount' => '22.00', $field => $link, 'brq_statuscode' => '190', 'add_note' => 'A &amp; B'];
+        $push = $this->formPush($this->signedBody($fields));
+
+        $this->assertTrue($push->validate());
+        $this->assertSame('190', $push->getStatusCode());
+        $this->assertSame($link, $push->getData()[strtolower($field)]);
+    }
+
+    public static function creditManagementLinks(): array
+    {
+        $invoice = 'https://testcheckout.buckaroo.nl/html/?brq_paydirect_inv=DBBE31BD66AF48C2A64B553577D21F9F';
+
+        return [
+            'payment'     => ['brq_SERVICE_creditmanagement3_InvoicePayLink', $invoice],
+            'invoice'     => ['brq_InvoicePayLink', $invoice],
+            'debtor file' => ['brq_DebtorFilePayLink', 'https://checkout.buckaroo.nl/html/?brq_paydirect_debtor_file=123'],
+        ];
+    }
+
+    public function testAFormMessageWithACreditManagementLinkMustBeCompleteAndUnchanged(): void
+    {
+        $name = 'brq_SERVICE_creditmanagement3_InvoicePayLink';
+        $link = 'https://checkout.buckaroo.nl/html/?brq_paydirect_inv=DBBE31BD66AF48C2A64B553577D21F9F';
+        $fields = ['brq_amount' => '22.00', $name => $link, 'brq_statuscode' => '190'];
+        $body = $this->signedBody($fields);
+        $this->assertTrue($this->formPush($body)->validate());
+
+        $changed = [
+            str_replace('=22.00', '=99.00', $body),
+            str_replace('DBBE31BD', '00000000', $body),
+            str_replace('brq_statuscode=190&', '', $body),
+            str_replace('brq_signature=', 'brq_other=', $body),
+            $body . '&brq_extra=1',
+            $body . '&BRQ_amount=22.00',
+            $body . '&brq_list[]=1',
+        ];
+        foreach ($changed as $content) {
+            $this->assertFalse($this->formPush($content)->validate(), $content);
+        }
+    }
+
+    public function testOtherValuesAreStillRefusedInAMessageWithACreditManagementLink(): void
+    {
+        $name = 'brq_InvoicePayLink';
+        $link = 'https://checkout.buckaroo.nl/html/?brq_paydirect_inv=DBBE31BD66AF48C2A64B553577D21F9F';
+        $refused = [
+            [$name => $link . 'brq_x=1'],
+            [$name => $link . '&brq_x=1'],
+            [$name => $link . "\n"],
+            [$name => 'text ' . $link],
+            ['brq_customer_name' => $link],
+            ['add_InvoicePayLink' => $link],
+            [$name => $link, 'brq_customer_name' => 'Name brq_x=1'],
+            [$name => $link, 'brq_websitekey' => 'other-website'],
+        ];
+        foreach ($refused as $fields) {
+            $this->assertFalse($this->formPush($this->signedBody($fields))->validate(), json_encode($fields));
+        }
+    }
+
+    private function signedBody(array $fields): string
+    {
+        $fields += ['brq_websitekey' => self::WEBSITE];
+        uksort($fields, 'strcasecmp');
+        $content = '';
+        foreach ($fields as $field => $value) {
+            $content .= $field . '=' . html_entity_decode($value);
+        }
+
+        return http_build_query($fields + ['brq_signature' => sha1($content . self::SECRET)]);
+    }
+
     private function formPush(string $body): HttppostPushRequest
     {
         parse_str($body, $postData);
